@@ -23,6 +23,12 @@ def main(argv=None) -> int:
     ck.add_argument("--root", action="append", required=True)
     ck.add_argument("--catalog", required=True)
     ck.add_argument("--workers", type=int, default=2)
+    vf = sub.add_parser("verify", help="re-hash the NEW copy and compare with the catalog fingerprints (NAS migration)")
+    vf.add_argument("--root", action="append", required=True, help="a share of the new NAS, named like the old one")
+    vf.add_argument("--catalog", required=True)
+    vf.add_argument("--db", required=True, help="results (SQLite, separate from the catalog)")
+    vf.add_argument("--problems", help="CSV of every file that is not identical")
+    vf.add_argument("--workers", type=int, default=4)
     pw = sub.add_parser("pmf2wav", help="convert a Pyramix .pmf to WAV (the original is only read)")
     pw.add_argument("src")
     pw.add_argument("dst")
@@ -33,6 +39,11 @@ def main(argv=None) -> int:
         logging.info("done: %s", totals)
     elif a.cmd == "checksum":
         logging.info("done: %s", checksum.run(a.root, a.catalog, workers=a.workers))
+    elif a.cmd == "verify":
+        from . import verify
+        logging.info("done: %s", verify.run(a.root, a.catalog, a.db, workers=a.workers))
+        if a.problems:
+            logging.info("%d files not identical, listed in %s", verify.export_problems(a.db, a.problems), a.problems)
     elif a.cmd == "pmf2wav":
         from .pyramix import to_wav
         info = to_wav(a.src, a.dst)

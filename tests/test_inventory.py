@@ -301,3 +301,27 @@ def test_full_checksum_confirms_duplicates_and_resumes(library, tmp_path):
     assert first["hashed"] > 0 and first["errors"] == 0
     assert checksum.run([str(library)], cat, workers=1)["hashed"] == 0          # resumable
     assert "Duplicates (full checksum, certain)" in report.build(cat)
+
+
+def test_verify_compares_the_new_copy_with_the_catalog(library, tmp_path):
+    """NAS migration (decision 0012): the new copy is re-hashed and compared, file by file."""
+    import shutil
+    from soundlab import checksum, verify
+    cat = str(tmp_path / "c.sqlite")
+    inventory.run([str(library)], cat, workers=2)
+    checksum.run([str(library)], cat, workers=1)
+    new = tmp_path / "new" / library.name                    # same share name on the new NAS
+    shutil.copytree(library, new)
+    import sqlite3
+    rel = [r for (r,) in sqlite3.connect(cat).execute(
+        "SELECT relpath FROM checksums WHERE error IS NULL AND size > 0 ORDER BY relpath")]
+    changed, gone = new / rel[0], new / rel[1]
+    changed.write_bytes(bytes([changed.read_bytes()[0] ^ 1]) + changed.read_bytes()[1:])  # same size
+    gone.unlink()                                            # missing on the new copy
+    db = str(tmp_path / "v.sqlite")
+    out = verify.run([str(new)], cat, db, workers=2)
+    s = out["by_status"]
+    assert s.get("diff") == 1 and s.get("missing") == 1 and s["ok"] == out["catalogued"] - 2
+    assert verify.export_problems(db, str(tmp_path / "p.csv")) == 2
+    again = verify.run([str(new)], cat, db, workers=1)       # resumable: ok files are not re-read
+    assert again["by_status"] == s
