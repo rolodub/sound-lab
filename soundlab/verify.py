@@ -5,13 +5,17 @@ Read-only on both sides: the catalog is opened read-only, the new copy is mounte
 results go to their own SQLite file. Resumable: files already found identical are skipped.
 Statuses: ok, diff (content differs), size (size differs, not hashed), missing (not on the new
 copy), ref_error (the old NAS could not be read at checksum time: hashed, nothing to compare),
-error (the new copy could not be read).
+error (the new copy could not be read), renamed (identical content found under another name: old Mac
+names with ":", accents in a legacy encoding or a trailing space reach the new NAS with other
+characters; the name actually found is kept in `detail`, the fingerprint proves it is the same file).
 """
 import csv
 import logging
 import os
+import re
 import sqlite3
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 from .checksum import digest
@@ -24,12 +28,46 @@ CREATE TABLE IF NOT EXISTS verify (
 """
 
 
+def name_key(name: str) -> str:
+    """ASCII letters and digits only: the parts of a name that every encoding keeps."""
+    return re.sub(r"[^A-Za-z0-9]", "", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode())
+
+
+def resolve(mount: str, relpath: str, limit: int = 8) -> list[str]:
+    """Paths on `mount` whose every component has the same key as `relpath`'s (at most `limit`)."""
+    found = [""]
+    for part in relpath.split("/"):
+        key, nxt = name_key(part), []
+        for base in found:
+            here = os.path.join(mount, base)
+            if os.path.lexists(os.path.join(here, part)):
+                nxt.append(os.path.join(base, part))
+                continue
+            try:
+                nxt += [os.path.join(base, n) for n in sorted(os.listdir(here)) if key and name_key(n) == key]
+            except OSError:
+                pass
+        found = nxt[:limit]
+        if not found:
+            return []
+    return [f for f in found if f != relpath and os.path.isfile(os.path.join(mount, f))]
+
+
 def check(mount: str, relpath: str, size: int | None, ref: str | None, ref_err: str | None) -> tuple:
     """(status, size_new, hash_new, detail) for one file."""
     path = os.path.join(mount, relpath)
     try:
         st = os.stat(path)
     except FileNotFoundError:
+        if not ref or ref_err is not None:
+            return "missing", None, None, None
+        for cand in resolve(mount, relpath):
+            p2 = os.path.join(mount, cand)
+            try:
+                if (size is None or os.stat(p2).st_size == size) and digest(p2) == ref:
+                    return "renamed", size, ref, cand
+            except OSError:
+                continue
         return "missing", None, None, None
     except OSError as e:
         return "error", None, None, f"{e.strerror or e}"[:300]
@@ -52,7 +90,7 @@ def run(roots: list[str], catalog: str, db_path: str, workers: int = 4, commit_e
     cat.close()
     db = sqlite3.connect(db_path)
     db.executescript(SCHEMA)
-    done = {(r, p) for r, p in db.execute("SELECT root, relpath FROM verify WHERE status = 'ok'")}
+    done = {(r, p) for r, p in db.execute("SELECT root, relpath FROM verify WHERE status IN ('ok', 'renamed')")}
     todo = [x for x in rows if (x[0], x[1]) not in done]
     total = sum(x[2] or 0 for x in todo)
     log.info("%d catalogued files, %d to verify (%.2f TB)", len(rows), len(todo), total / 1e12)
@@ -84,10 +122,22 @@ def export_problems(db_path: str, out_csv: str) -> int:
     """Every file that is not "ok", for review (CSV)."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows = db.execute("SELECT root, relpath, status, size_ref, size_new, detail FROM verify "
-                      "WHERE status != 'ok' ORDER BY status, root, relpath").fetchall()
+                      "WHERE status NOT IN ('ok', 'renamed') ORDER BY status, root, relpath").fetchall()
     db.close()
     with open(out_csv, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["root", "relpath", "status", "size_ref", "size_new", "detail"])
+        w.writerows(rows)
+    return len(rows)
+
+
+def export_renamed(db_path: str, out_csv: str) -> int:
+    """Old name -> name found on the new NAS, for the files proven identical under another name."""
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = db.execute("SELECT root, relpath, detail FROM verify WHERE status = 'renamed' ORDER BY root, relpath").fetchall()
+    db.close()
+    with open(out_csv, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["root", "old_relpath", "new_relpath"])
         w.writerows(rows)
     return len(rows)
