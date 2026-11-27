@@ -44,7 +44,7 @@ def resolve(mount: str, relpath: str, limit: int = 8) -> list[str]:
                 nxt.append(os.path.join(base, part))
                 continue
             try:
-                nxt += [os.path.join(base, n) for n in sorted(os.listdir(here)) if key and name_key(n) == key]
+                nxt += [os.path.join(base, n) for n in sorted(os.listdir(here)) if name_key(n) == key]
             except OSError:
                 pass
         found = nxt[:limit]

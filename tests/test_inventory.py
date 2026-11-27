@@ -328,24 +328,28 @@ def test_verify_compares_the_new_copy_with_the_catalog(library, tmp_path):
 
 
 def test_verify_finds_a_file_renamed_by_the_migration(library, tmp_path):
-    """Old Mac names (":", legacy accents, trailing space) reach the new NAS with other characters:
-    found by the letters and digits of each component, proven by the fingerprint."""
+    """Old Mac names (":", legacy accents, trailing space, a folder named "?") reach the new NAS with
+    other characters: found by the letters and digits of each component, proven by the fingerprint."""
     import shutil
     import sqlite3
     from soundlab import checksum, verify
+    first = next(p for p in sorted(library.rglob("*")) if p.is_file() and p.stat().st_size > 0)
+    (library / "?").mkdir()
+    shutil.copy2(first, library / "?" / ("odd" + first.suffix))
     cat = str(tmp_path / "c.sqlite")
     inventory.run([str(library)], cat, workers=2)
     checksum.run([str(library)], cat, workers=1)
     new = tmp_path / "new" / library.name
     shutil.copytree(library, new)
+    (new / "?").rename(new / "\uf025")                              # a folder without any letter
     rel = [r for (r,) in sqlite3.connect(cat).execute(
-        "SELECT relpath FROM checksums WHERE error IS NULL AND size > 0 ORDER BY relpath")]
+        "SELECT relpath FROM checksums WHERE error IS NULL AND size > 0 AND relpath NOT LIKE '?/%' ORDER BY relpath")]
     a, b = new / rel[0], new / rel[1]
     a.rename(a.with_name(a.stem + "\uf022" + a.suffix))          # a character changed
     b.write_bytes(b"other content")                                 # a different file
     b.rename(b.with_name(b.stem + "?" + b.suffix))                 # same key, wrong content
     db = str(tmp_path / "v.sqlite")
     s = verify.run([str(new)], cat, db, workers=1)["by_status"]
-    assert s.get("renamed") == 1 and s.get("missing") == 1
-    assert verify.export_renamed(db, str(tmp_path / "r.csv")) == 1
+    assert s.get("renamed") == 2 and s.get("missing") == 1, s
+    assert verify.export_renamed(db, str(tmp_path / "r.csv")) == 2
     assert verify.export_problems(db, str(tmp_path / "p.csv")) == 1
