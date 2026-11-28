@@ -1,7 +1,10 @@
 """python -m soundlab inventory --root DIR [--root DIR ...] --catalog FILE
 python -m soundlab report --catalog FILE
 python -m soundlab checksum --root DIR [--root DIR ...] --catalog FILE   (full BLAKE2b)
-python -m soundlab pmf2wav IN.pmf OUT.wav   (Pyramix media to WAV, same rate, bits and tracks)"""
+python -m soundlab pmf2wav IN.pmf OUT.wav   (Pyramix media to WAV, same rate, bits and tracks)
+python -m soundlab registry-import --db FILE --catalog FILE [--verify FILE]   (decision 0016, once)
+python -m soundlab rescan --db FILE --storage NAME --root DIR [--root DIR ...]
+python -m soundlab registry-status --db FILE"""
 import argparse
 import logging
 import sys
@@ -33,6 +36,17 @@ def main(argv=None) -> int:
     pw = sub.add_parser("pmf2wav", help="convert a Pyramix .pmf to WAV (the original is only read)")
     pw.add_argument("src")
     pw.add_argument("dst")
+    ri = sub.add_parser("registry-import", help="seed the asset registry from the catalog and the migration proof")
+    ri.add_argument("--db", required=True)
+    ri.add_argument("--catalog", required=True)
+    ri.add_argument("--verify", help="migration proof (verify.sqlite)")
+    rs = sub.add_parser("rescan", help="record moves, new and missing files of one storage in the registry")
+    rs.add_argument("--db", required=True)
+    rs.add_argument("--storage", required=True, help="e.g. truenas")
+    rs.add_argument("--root", action="append", required=True)
+    rs.add_argument("--workers", type=int, default=4)
+    st = sub.add_parser("registry-status", help="counts of assets, instances, events, labels")
+    st.add_argument("--db", required=True)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     if a.cmd == "inventory":
@@ -48,6 +62,15 @@ def main(argv=None) -> int:
         if a.renamed:
             logging.info("%d files identical under another name, listed in %s", verify.export_renamed(a.db, a.renamed),
                          a.renamed)
+    elif a.cmd in ("registry-import", "rescan", "registry-status"):
+        from . import registry
+        if a.cmd == "registry-import":
+            logging.info("done: %s", registry.import_existing(a.db, a.catalog, a.verify))
+        elif a.cmd == "rescan":
+            logging.info("done: %s", registry.rescan(a.db, a.storage, a.root, workers=a.workers))
+        else:
+            import json
+            print(json.dumps(registry.status(a.db), indent=1, ensure_ascii=False))
     elif a.cmd == "pmf2wav":
         from .pyramix import to_wav
         info = to_wav(a.src, a.dst)

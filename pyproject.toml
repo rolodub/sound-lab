@@ -1,6 +1,6 @@
 [project]
 name = "soundlab"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sound library analysis and film sound tools (home AI tower)"
 requires-python = ">=3.11"
 dependencies = []
