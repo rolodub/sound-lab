@@ -16,4 +16,4 @@ build-backend = "setuptools.build_meta"
 packages = ["soundlab"]
 
 [tool.setuptools.package-data]
-soundlab = ["data/*.csv", "data/*.md"]
+soundlab = ["data/*.csv", "data/*.md", "*.html"]

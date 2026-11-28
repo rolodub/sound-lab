@@ -5,6 +5,7 @@ python -m soundlab pmf2wav IN.pmf OUT.wav   (Pyramix media to WAV, same rate, bi
 python -m soundlab registry-import --db FILE --catalog FILE [--verify FILE]   (decision 0016, once)
 python -m soundlab rescan --db FILE --storage NAME --root DIR [--root DIR ...]
 python -m soundlab propose-ucs --db FILE [--report CSV]   (UCS proposals per folder, decision 0016 step 2)
+python -m soundlab review --db FILE --library DIR [--port 8795]   (review screen, FR/EN)
 python -m soundlab registry-status --db FILE"""
 import argparse
 import logging
@@ -50,6 +51,10 @@ def main(argv=None) -> int:
     pu.add_argument("--db", required=True)
     pu.add_argument("--storage", default="truenas")
     pu.add_argument("--report", help="CSV, one row per folder")
+    rv = sub.add_parser("review", help="web screen to accept or correct the proposals (REVIEW_PASSWORD in the environment)")
+    rv.add_argument("--db", required=True)
+    rv.add_argument("--library", required=True, help="where the storage's shares are mounted (read-only)")
+    rv.add_argument("--port", type=int, default=8795)
     st = sub.add_parser("registry-status", help="counts of assets, instances, events, labels")
     st.add_argument("--db", required=True)
     a = ap.parse_args(argv)
@@ -67,6 +72,9 @@ def main(argv=None) -> int:
         if a.renamed:
             logging.info("%d files identical under another name, listed in %s", verify.export_renamed(a.db, a.renamed),
                          a.renamed)
+    elif a.cmd == "review":
+        from . import review
+        review.serve(a.db, a.library, a.port)
     elif a.cmd == "propose-ucs":
         from . import registry
         logging.info("done: %s", registry.propose_ucs(a.db, a.storage, a.report))

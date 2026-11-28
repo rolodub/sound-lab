@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound Lab review</title>
+<style>
+:root { --bg:#f4f2ec; --panel:#fbfaf6; --ink:#1b1d22; --muted:#666b73; --line:#d9d4c7; --accent:#1f6f78; --ok:#2e7d32; --warn:#b26a00; --sel:#e6efe9; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171b; --panel:#1d2026; --ink:#e9e6df; --muted:#9aa0a8; --line:#323640; --accent:#58b0b9; --ok:#7ccf80; --warn:#f0b35a; --sel:#22302c; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.4 -apple-system, "Segoe UI", Inter, sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; gap:16px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+header h1 { font-size:18px; margin:0; }
+header .count { color:var(--muted); }
+header .lang { margin-left:auto; display:flex; gap:4px; }
+button, select, input { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+button { cursor:pointer; }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.on { outline:2px solid var(--accent); }
+.filters { display:flex; gap:8px; padding:10px 16px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.filters input { min-width:220px; }
+main { display:grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.2fr); height: calc(100vh - 110px); }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; height:auto; } }
+#list { overflow:auto; border-right:1px solid var(--line); }
+.row { padding:10px 16px; border-bottom:1px solid var(--line); cursor:pointer; }
+.row.sel { background:var(--sel); }
+.row .path { font-weight:600; word-break:break-all; }
+.row .meta, .muted { color:var(--muted); font-size:13px; }
+.prop { margin-top:4px; }
+.conf { display:inline-block; min-width:44px; text-align:center; border-radius:10px; padding:0 6px; font-size:12px; border:1px solid var(--line); }
+.conf.hi { color:var(--ok); border-color:var(--ok); } .conf.lo { color:var(--warn); border-color:var(--warn); }
+.done { color:var(--ok); font-weight:600; }
+#detail { overflow:auto; padding:16px; }
+#detail h2 { font-size:17px; margin:0 0 6px; word-break:break-all; }
+.box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin:12px 0; }
+.actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.results { margin-top:8px; max-height:260px; overflow:auto; }
+.result { padding:6px 8px; border-radius:6px; cursor:pointer; }
+.result:hover, .result.sel { background:var(--sel); }
+.result b { font-family: ui-monospace, Menlo, monospace; font-weight:600; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+td, th { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; }
+.keys { font-size:12px; color:var(--muted); }
+.toast { position:fixed; bottom:16px; right:16px; background:var(--accent); color:#fff; padding:8px 14px; border-radius:8px; opacity:0; transition:opacity .2s; }
+.toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1 data-t="title"></h1>
+  <span class="count" id="count"></span>
+  <div class="lang"><button id="lang-fr">FR</button><button id="lang-en">EN</button></div>
+</header>
+<div class="filters">
+  <select id="f-role"></select>
+  <select id="f-status"></select>
+  <select id="f-share"><option value="">*</option><option>SonoCD</option><option>SonoFilms</option><option>SecuFilms</option><option>FilmsConfo</option></select>
+  <select id="f-sort"></select>
+  <input id="f-q" type="search">
+</div>
+<main>
+  <section id="list"></section>
+  <section id="detail"><p class="muted" data-t="pick"></p></section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const T = {
+  fr: { title:"Sound Lab · revue des dossiers", pick:"Choisis un dossier à gauche.", folders:"dossiers", files:"fichiers", audio:"audio",
+        min:"min", proposal:"Proposition", none:"aucune proposition", accept:"Valider", acceptKey:"Entrée", change:"Changer de catégorie",
+        noCat:"Aucune catégorie ne convient", search:"Chercher dans UCS (français ou anglais)…", kind:"Type de son", role:"Rôle du dossier",
+        save:"Enregistrer", saved:"Enregistré", decided:"validé", byYou:"ta décision", machine:"proposition de la machine",
+        filesTitle:"Fichiers", name:"Nom", dur:"Durée", perFile:"Proposition par fichier", play:"écouter",
+        todo:"À faire", done:"Faits", allStatus:"Tous", sortAudio:"Tri : nombre de fichiers", sortConf:"Tri : confiance la plus basse",
+        sortPath:"Tri : chemin", filter:"Filtrer par chemin…", more:"Charger plus",
+        keys:"Raccourcis : Entrée = valider · j/k = suivant/précédent · / = chercher une catégorie",
+        roles:{thematic:"Thématique", mixed:"Mélangé", production_rushes:"Rushes de tournage", sessions:"Sessions", no_audio:"Sans audio", unknown:"Sans indice", all:"Tous les rôles"},
+        kinds:{"":"—", foley:"Bruitage", field_recording:"Prise de son extérieure", production_sound:"Son direct (tournage)",
+               studio_recording:"Enregistrement studio", commercial_library:"Sonothèque commerciale", synthesised:"Synthèse", mix_stem:"Mixage / stem"} },
+  en: { title:"Sound Lab · folder review", pick:"Pick a folder on the left.", folders:"folders", files:"files", audio:"audio",
+        min:"min", proposal:"Proposal", none:"no proposal", accept:"Accept", acceptKey:"Enter", change:"Change the category",
+        noCat:"No category fits", search:"Search UCS (English or French)…", kind:"Kind of sound", role:"Folder role",
+        save:"Save", saved:"Saved", decided:"done", byYou:"your decision", machine:"machine proposal",
+        filesTitle:"Files", name:"Name", dur:"Length", perFile:"Per-file proposal", play:"listen",
+        todo:"To do", done:"Done", allStatus:"All", sortAudio:"Sort: number of files", sortConf:"Sort: lowest confidence",
+        sortPath:"Sort: path", filter:"Filter by path…", more:"Load more",
+        keys:"Keys: Enter = accept · j/k = next/previous · / = search a category",
+        roles:{thematic:"Thematic", mixed:"Mixed", production_rushes:"Production rushes", sessions:"Sessions", no_audio:"No audio", unknown:"No clue", all:"All roles"},
+        kinds:{"":"—", foley:"Foley", field_recording:"Field recording", production_sound:"Production sound",
+               studio_recording:"Studio recording", commercial_library:"Commercial library", synthesised:"Synthesised", mix_stem:"Mix / stem"} },
+};
+let lang = (() => { try { return localStorage.getItem("lang") || "fr"; } catch (e) { return "fr"; } })();
+let rows = [], sel = -1, offset = 0, current = null, choice = null;
+const $ = id => document.getElementById(id);
+const t = k => T[lang][k];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ucsName = u => u ? (lang === "fr" ? u.fr : u.en) : "";
+const confCls = c => c == null ? "" : c >= 0.6 ? "hi" : c < 0.3 ? "lo" : "";
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  $("lang-fr").classList.toggle("on", lang === "fr"); $("lang-en").classList.toggle("on", lang === "en");
+  const r = $("f-role").value || "thematic", s = $("f-status").value || "todo", so = $("f-sort").value || "audio";
+  $("f-role").innerHTML = ["thematic","mixed","production_rushes","sessions","no_audio","unknown","all"].map(k => `<option value="${k}">${t("roles")[k]}</option>`).join("");
+  $("f-status").innerHTML = [["todo","todo"],["done","done"],["all","allStatus"]].map(([v,k]) => `<option value="${v}">${t(k)}</option>`).join("");
+  $("f-sort").innerHTML = [["audio","sortAudio"],["confidence","sortConf"],["path","sortPath"]].map(([v,k]) => `<option value="${v}">${t(k)}</option>`).join("");
+  $("f-role").value = r; $("f-status").value = s; $("f-sort").value = so;
+  $("f-q").placeholder = t("filter");
+  renderList(); if (current) renderDetail(current);
+}
+function setLang(l) { lang = l; try { localStorage.setItem("lang", l); } catch (e) {} applyLang(); }
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+async function load(reset = true) {
+  if (reset) { offset = 0; rows = []; sel = -1; }
+  const p = new URLSearchParams({role:$("f-role").value, status:$("f-status").value, share:$("f-share").value,
+                                 sort:$("f-sort").value, q:$("f-q").value, offset, limit:50});
+  const d = await api("/api/folders?" + p);
+  rows = rows.concat(d.rows); offset += d.rows.length;
+  $("count").textContent = `${d.total} ${t("folders")} · ${d.audio_total.toLocaleString(lang)} ${t("audio")}`;
+  renderList(d.total > rows.length);
+}
+function renderList(more) {
+  $("list").innerHTML = rows.map((r, i) => `
+    <div class="row ${i === sel ? "sel" : ""}" data-i="${i}">
+      <div class="path">${esc(r.target)} ${r.done ? `<span class="done">✓ ${t("decided")}</span>` : ""}</div>
+      <div class="meta">${r.audio} ${t("audio")} · ${r.files} ${t("files")} · ${r.minutes} ${t("min")} · ${t("roles")[r.role] || r.role || ""}${r.kind ? " · " + t("kinds")[r.kind] : ""}</div>
+      <div class="prop">${r.ucs ? `<span class="conf ${confCls(r.catid_conf)}">${r.catid_source === "roland" ? "✓" : (r.catid_conf ?? "").toString().slice(0,4)}</span> <b>${esc(r.catid)}</b> ${esc(ucsName(r.ucs))}` : `<span class="muted">${t("none")}</span>`}</div>
+    </div>`).join("") + (more ? `<div class="row"><button id="more">${t("more")}</button></div>` : "");
+  document.querySelectorAll(".row[data-i]").forEach(e => e.onclick = () => pick(+e.dataset.i));
+  const m = $("more"); if (m) m.onclick = () => load(false);
+}
+async function pick(i) {
+  sel = i; renderList(); const r = rows[i]; if (!r) return;
+  document.querySelector(`.row[data-i="${i}"]`)?.scrollIntoView({block:"nearest"});
+  current = {row:r, detail: await api("/api/folder?target=" + encodeURIComponent(r.target))};
+  choice = r.ucs ? {catid:r.catid, ...r.ucs} : null;
+  renderDetail(current);
+}
+function renderDetail({row, detail}) {
+  const kinds = Object.keys(t("kinds")).map(k => `<option value="${k}" ${row.kind === k || (!row.kind && !k) ? "selected" : ""}>${t("kinds")[k]}</option>`).join("");
+  const roles = ["thematic","mixed","production_rushes","sessions","no_audio","unknown"].map(k => `<option value="${k}" ${row.role === k ? "selected" : ""}>${t("roles")[k]}</option>`).join("");
+  $("detail").innerHTML = `
+    <h2>${esc(row.target)}</h2>
+    <div class="muted">${row.audio} ${t("audio")} · ${row.files} ${t("files")} · ${row.minutes} ${t("min")}</div>
+    <div class="box">
+      <div class="muted">${t("proposal")} · ${row.catid_source === "roland" ? t("byYou") : t("machine")}${row.catid_conf != null && row.catid_source !== "roland" ? " · " + row.catid_conf : ""}</div>
+      <div id="choice" style="font-size:17px;margin:6px 0">${choice ? `<b>${esc(choice.catid)}</b> — ${esc(ucsName(choice))}<div class="muted">${esc(lang === "fr" ? choice.en : choice.fr)}</div>` : `<span class="muted">${t("none")}</span>`}</div>
+      <div class="actions">
+        <button class="primary" id="accept" ${choice ? "" : "disabled"}>${t("accept")} (${t("acceptKey")})</button>
+        <button id="nocat">${t("noCat")}</button>
+      </div>
+      <input id="ucs-q" type="search" style="width:100%;margin-top:10px" placeholder="${t("search")}">
+      <div class="results" id="ucs-r"></div>
+    </div>
+    <div class="box actions">
+      <label>${t("kind")} <select id="kind">${kinds}</select></label>
+      <label>${t("role")} <select id="role">${roles}</select></label>
+      <button id="save-kr">${t("save")}</button>
+    </div>
+    <div class="keys">${t("keys")}</div>
+    <h3>${t("filesTitle")}</h3>
+    <table><tr><th>${t("name")}</th><th>${t("dur")}</th><th>${t("perFile")}</th><th></th></tr>
+    ${detail.files.map(f => `<tr><td>${esc(f.name)}${f.description ? `<div class="muted">${esc(f.description)}</div>` : ""}</td>
+      <td>${f.seconds ?? ""}${f.seconds != null ? " s" : ""}</td><td>${f.ucs ? `<b>${esc(f.ucs.catid)}</b> ${esc(ucsName(f.ucs))}` : ""}</td>
+      <td>${f.playable && f.asset ? `<button data-play="${f.asset}">▶ ${t("play")}</button>` : ""}</td></tr>`).join("")}
+    </table><audio id="player" controls style="width:100%;margin-top:10px"></audio>`;
+  $("accept").onclick = accept;
+  $("nocat").onclick = () => decide("ucs_catid", null, "rejected");
+  $("save-kr").onclick = saveKindRole;
+  $("ucs-q").oninput = searchUcs;
+  document.querySelectorAll("[data-play]").forEach(b => b.onclick = () => { const p = $("player"); p.src = "/api/audio/" + b.dataset.play; p.play(); });
+}
+let searchTimer;
+function searchUcs() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const q = $("ucs-q").value.trim(); if (!q) { $("ucs-r").innerHTML = ""; return; }
+    const res = await api("/api/ucs?q=" + encodeURIComponent(q));
+    $("ucs-r").innerHTML = res.map((u, i) => `<div class="result" data-i="${i}"><b>${esc(u.catid)}</b> ${esc(ucsName(u))} <span class="muted">· ${esc(lang === "fr" ? u.en : u.fr)}</span></div>`).join("");
+    document.querySelectorAll(".result").forEach(e => e.onclick = () => { choice = res[+e.dataset.i]; renderDetail(current); });
+  }, 180);
+}
+function toast(msg) { const e = $("toast"); e.textContent = msg; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 1200); }
+async function decide(field, value, status = "accepted") {
+  await api("/api/label", {target_kind:"folder", target:current.row.target, field, value, status});
+  toast(t("saved"));
+}
+async function accept() {
+  if (!choice) return;
+  await decide("ucs_catid", choice.catid);
+  const kind = $("kind").value; if (kind && kind !== current.row.kind) await decide("kind_of_sound", kind);
+  rows[sel].done = true; rows[sel].catid = choice.catid; rows[sel].ucs = choice; rows[sel].catid_source = "roland";
+  next();
+}
+async function saveKindRole() {
+  const kind = $("kind").value, role = $("role").value;
+  if (kind !== (current.row.kind || "")) await decide("kind_of_sound", kind || null);
+  if (role !== current.row.role) await decide("folder_role", role);
+  current.row.kind = kind; current.row.role = role; renderList();
+}
+function next() { if (sel < rows.length - 1) pick(sel + 1); else renderList(); }
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.key !== "Enter") return;
+  if (e.key === "j") next();
+  else if (e.key === "k" && sel > 0) pick(sel - 1);
+  else if (e.key === "/") { e.preventDefault(); $("ucs-q")?.focus(); }
+  else if (e.key === "Enter" && e.target.id !== "f-q" && e.target.id !== "ucs-q") { e.preventDefault(); accept(); }
+  else if (e.key === "Enter" && e.target.id === "ucs-q") { const r = document.querySelector(".result"); if (r) r.click(); }
+});
+["f-role","f-status","f-share","f-sort"].forEach(id => $(id).onchange = () => load());
+let qTimer; $("f-q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(load, 250); };
+$("lang-fr").onclick = () => setLang("fr"); $("lang-en").onclick = () => setLang("en");
+applyLang(); load();
+</script>
+</body>
+</html>
