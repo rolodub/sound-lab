@@ -304,3 +304,70 @@ def status(db_path: str) -> dict:
     }
     db.close()
     return out
+
+
+def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None = None) -> dict:
+    """Machine proposals (decision 0016, step 2): for each folder of `storage`, its role, kind of
+    sound and UCS CatID; per-file CatIDs for the files of mixed folders. Written as `proposed`
+    labels with their rule and confidence; run again with a new rule version to add new rows."""
+    import csv
+    from collections import defaultdict
+    from . import ucs
+    db = connect(db_path)
+    key = f"proposed:{ucs.RULE}:{ucs.CUES}:{storage}"
+    if db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone():
+        db.close()
+        return {"skipped": "already proposed with these rule versions"}
+    m = ucs.Matcher()
+    rows = db.execute("SELECT i.share, i.folder, i.relpath, a.id, a.media, a.embedded FROM instances i "
+                      "LEFT JOIN assets a ON a.id = i.asset_id WHERE i.storage = ? AND i.present = 1 "
+                      "ORDER BY i.share, i.folder", (storage,)).fetchall()
+    folders: dict = defaultdict(list)
+    for share, folder, relpath, aid, media, emb in rows:
+        folders[(share, folder)].append((relpath, aid, media, json.loads(emb) if emb else {}))
+    at = time.time()
+    n = {"folders": 0, "thematic": 0, "mixed": 0, "unknown": 0, "no_audio": 0, "file_labels": 0}
+    report = []
+
+    def add(target_kind, target, field, value, source, conf):
+        db.execute("INSERT INTO labels (target_kind, target, field, value, source, confidence, status, at) "
+                   "VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?)", (target_kind, target, field, value, source, conf, at))
+
+    for (share, folder), files in folders.items():
+        n["folders"] += 1
+        target = f"{share}/{folder}"
+        cues = ucs.path_cues(share, folder)
+        audio = [f for f in files if f[2] == "audio" and f[1]]
+        if cues["kind"]:
+            add("folder", target, "kind_of_sound", cues["kind"][0], ucs.CUES, cues["kind"][1])
+        if not audio:
+            role, cid, conf = ("sessions" if cues["session_folder"] else "no_audio"), None, 0.0
+            n["no_audio"] += 1
+            per_file = []
+        else:
+            per_file = [(f[1], *m.best(ucs.file_parts(f"{share}/{f[0]}", f[3].get("bext_description")))[:2])
+                        for f in audio]
+            role, cid, conf = ucs.folder_proposal([(c, k) for _, c, k in per_file])
+            n[role] += 1
+        add("folder", target, "folder_role", role, ucs.RULE, conf if cid else None)
+        if cid and role == "thematic":
+            add("folder", target, "ucs_catid", cid, ucs.RULE, conf)
+        elif role == "mixed":
+            for aid, c, k in per_file:
+                if c:
+                    add("asset", aid, "ucs_catid", c, ucs.RULE, k)
+                    n["file_labels"] += 1
+        e = m.entries.get(cid or "", {})
+        report.append([share, folder, len(files), len(audio), role, cues["kind"][0] if cues["kind"] else "",
+                       cid or "", e.get("category_fr", ""), e.get("subcategory_fr", ""), conf])
+    event(db, "labeled", at, actor=ucs.RULE, scope=storage, ucs_version=ucs.UCS_VERSION, **n)
+    db.execute("INSERT INTO meta VALUES (?, ?)", (key, json.dumps({"at": at, **n})))
+    db.commit()
+    db.close()
+    if report_csv:
+        with open(report_csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["share", "folder", "files", "audio", "role", "kind_of_sound", "ucs_catid",
+                        "categorie", "sous_categorie", "confidence"])
+            w.writerows(report)
+    return n

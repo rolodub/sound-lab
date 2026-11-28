@@ -4,6 +4,7 @@ python -m soundlab checksum --root DIR [--root DIR ...] --catalog FILE   (full B
 python -m soundlab pmf2wav IN.pmf OUT.wav   (Pyramix media to WAV, same rate, bits and tracks)
 python -m soundlab registry-import --db FILE --catalog FILE [--verify FILE]   (decision 0016, once)
 python -m soundlab rescan --db FILE --storage NAME --root DIR [--root DIR ...]
+python -m soundlab propose-ucs --db FILE [--report CSV]   (UCS proposals per folder, decision 0016 step 2)
 python -m soundlab registry-status --db FILE"""
 import argparse
 import logging
@@ -45,6 +46,10 @@ def main(argv=None) -> int:
     rs.add_argument("--storage", required=True, help="e.g. truenas")
     rs.add_argument("--root", action="append", required=True)
     rs.add_argument("--workers", type=int, default=4)
+    pu = sub.add_parser("propose-ucs", help="propose folder roles, kinds of sound and UCS CatIDs (labels 'proposed')")
+    pu.add_argument("--db", required=True)
+    pu.add_argument("--storage", default="truenas")
+    pu.add_argument("--report", help="CSV, one row per folder")
     st = sub.add_parser("registry-status", help="counts of assets, instances, events, labels")
     st.add_argument("--db", required=True)
     a = ap.parse_args(argv)
@@ -62,6 +67,9 @@ def main(argv=None) -> int:
         if a.renamed:
             logging.info("%d files identical under another name, listed in %s", verify.export_renamed(a.db, a.renamed),
                          a.renamed)
+    elif a.cmd == "propose-ucs":
+        from . import registry
+        logging.info("done: %s", registry.propose_ucs(a.db, a.storage, a.report))
     elif a.cmd in ("registry-import", "rescan", "registry-status"):
         from . import registry
         if a.cmd == "registry-import":
