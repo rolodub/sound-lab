@@ -20,8 +20,8 @@ from collections import Counter, defaultdict
 
 DATA = os.path.join(os.path.dirname(__file__), "data", "ucs-8.2.1.csv")
 UCS_VERSION = "8.2.1"
-RULE = "rule:ucs-terms@1"
-CUES = "rule:path-cues@1"
+RULE = "rule:ucs-terms@2"
+CUES = "rule:path-cues@2"
 
 STOP = set("""
 a an and the of on in at to for with by from or vs de du des la le les l d et en au aux un une sur sous par pour
@@ -161,8 +161,11 @@ KIND_CUES = [  # (kind, regex on the folded path, weight)
                          r"|\baad\b|\b\d{2}y\d{2}m\d{2}\b|\b\d{8}\b", 0.9),
     ("mix_stem", r"\b(stems?|mixage|mix|premix|pre mix|m e|version internationale|vi|print)\b", 0.7),
     ("field_recording", r"\b(enregistrements?|rec|sons du monde|prise de son)\b", 0.5),
-    ("synthesised", r"\b(synth|synthese|supercollider|calculs?)\b", 0.5),
+    ("synthesised", r"\b(synth|synthese|supercollider)\b", 0.5),
 ]
+# Production rushes (recorder folders like "20121102.AAD", "07Y03M28", RUSHES, DIRECTS): takes of
+# dialogue, labelled later by scene and take, not by a UCS category. Wild tracks (sons seuls) keep one.
+RUSH_CUES = r"\b(rushes?|rush son|directs?|direct du|sons? directs?)\b|\baad\b|\b\d{2}y\d{2}m\d{2}\b"
 SESSION_CUES = r"\b(sessions?|session file backups|aafs?|omf|backups?|fade files|region groups|plug in settings)\b"
 
 
@@ -170,17 +173,19 @@ def path_cues(share: str, folder: str) -> dict:
     """{'kind': (value, confidence) | None, 'library': bool, 'session_folder': bool} from the path."""
     p = fold(f"{share} {folder}")
     if any(v in p for v in VENDORS):
-        return {"kind": ("commercial_library", 0.9), "library": True, "session_folder": False}
+        return {"kind": ("commercial_library", 0.9), "library": True, "session_folder": False, "rushes": False}
     best = None
     for kind, rx, w in KIND_CUES:
         if re.search(rx, p) and (best is None or w > best[1]):
             best = (kind, w)
-    return {"kind": best, "library": False, "session_folder": bool(re.search(SESSION_CUES, p))}
+    return {"kind": best, "library": False, "session_folder": bool(re.search(SESSION_CUES, p)),
+            "rushes": bool(re.search(RUSH_CUES, p))}
 
 
 def folder_proposal(file_best: list[tuple[str | None, float]], min_share: float = 0.6) -> tuple[str, str | None, float]:
     """(role, CatID, confidence) for a folder from its files' best CatIDs: `thematic` when most
-    files agree, `mixed` otherwise, `unknown` when names say nothing."""
+    files agree, `mixed` otherwise, `unknown` when names say nothing. Confidence: how sure the
+    agreeing files are x how many agree x how many files had a clue at all."""
     named = [(c, conf) for c, conf in file_best if c]
     if not named:
         return "unknown", None, 0.0
@@ -190,6 +195,6 @@ def folder_proposal(file_best: list[tuple[str | None, float]], min_share: float 
     cid, v = votes.most_common(1)[0]
     share = v / sum(votes.values())
     coverage = len(named) / len(file_best)
-    if share >= min_share:
-        return "thematic", cid, round(share * coverage, 3)
-    return "mixed", cid, round(share * coverage, 3)
+    agreeing = [conf for c, conf in named if c == cid]
+    conf = sum(agreeing) / len(agreeing) * share * coverage
+    return ("thematic" if share >= min_share else "mixed"), cid, round(conf, 3)

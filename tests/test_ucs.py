@@ -61,3 +61,24 @@ def test_proposals_are_written_as_labels_once(seeded, tmp_path):  # noqa: F811
     assert db.execute("SELECT count(*) FROM labels WHERE status != 'proposed'").fetchone()[0] == 0
     assert registry.propose_ucs(reg) == {"skipped": "already proposed with these rule versions"}
     assert (tmp_path / "r.csv").read_text().startswith("share,folder")
+
+
+def test_rushes_get_no_ucs_category():
+    c = ucs.path_cues("SecuFilms", "MAX/RUSHES_SON/MAX_LE_M.CA1/20121102.AAD")
+    assert c["rushes"] and not ucs.path_cues("FilmsConfo", "FEMMES/FEMMES SSeuls/x")["rushes"]
+
+
+def test_folder_confidence_follows_the_files():
+    assert ucs.folder_proposal([("COMMisc", .1), ("COMMisc", .1)])[2] < 0.15
+    assert ucs.folder_proposal([("DOORWood", .8), ("DOORWood", .8)])[2] == 0.8
+
+
+def test_a_new_rule_version_withdraws_what_it_no_longer_proposes(seeded, monkeypatch):  # noqa: F811
+    reg = seeded[0]
+    registry.label(reg, "folder", "SonoFilms/Portes/Metal", "folder_role", "thematic", "roland", 1.0, "accepted")
+    registry.label(reg, "asset", "x" * 64, "ucs_catid", "AIRBlow", "rule:ucs-terms@1", 0.2)
+    registry.propose_ucs(reg)
+    db = sqlite3.connect(reg)
+    cur = dict(((t, f), (v, s)) for t, f, v, s in db.execute("SELECT target, field, value, status FROM current_labels"))
+    assert cur[("x" * 64, "ucs_catid")] == (None, "rejected")             # withdrawn, history kept
+    assert cur[("SonoFilms/Portes/Metal", "folder_role")] == ("thematic", "accepted")   # Roland's stays

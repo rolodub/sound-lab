@@ -326,10 +326,18 @@ def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None =
     for share, folder, relpath, aid, media, emb in rows:
         folders[(share, folder)].append((relpath, aid, media, json.loads(emb) if emb else {}))
     at = time.time()
-    n = {"folders": 0, "thematic": 0, "mixed": 0, "unknown": 0, "no_audio": 0, "file_labels": 0}
+    n = {"folders": 0, "thematic": 0, "mixed": 0, "unknown": 0, "no_audio": 0, "production_rushes": 0,
+         "file_labels": 0, "withdrawn": 0}
     report = []
 
+    written = set()
+    # Roland's decisions are never superseded by a machine proposal.
+    decided = set(db.execute("SELECT target_kind, target, field FROM current_labels WHERE source = 'roland'"))
+
     def add(target_kind, target, field, value, source, conf):
+        written.add((target_kind, target, field))
+        if (target_kind, target, field) in decided:
+            return
         db.execute("INSERT INTO labels (target_kind, target, field, value, source, confidence, status, at) "
                    "VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?)", (target_kind, target, field, value, source, conf, at))
 
@@ -343,6 +351,10 @@ def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None =
         if not audio:
             role, cid, conf = ("sessions" if cues["session_folder"] else "no_audio"), None, 0.0
             n["no_audio"] += 1
+            per_file = []
+        elif cues["rushes"]:
+            role, cid, conf = "production_rushes", None, 0.0
+            n["production_rushes"] += 1
             per_file = []
         else:
             per_file = [(f[1], *m.best(ucs.file_parts(f"{share}/{f[0]}", f[3].get("bext_description")))[:2])
@@ -360,6 +372,15 @@ def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None =
         e = m.entries.get(cid or "", {})
         report.append([share, folder, len(files), len(audio), role, cues["kind"][0] if cues["kind"] else "",
                        cid or "", e.get("category_fr", ""), e.get("subcategory_fr", ""), conf])
+    # Proposals of an older rule version that this one does not repeat are withdrawn (a new row,
+    # status 'rejected', value empty): the history keeps them, the current view drops them.
+    # Never touches a label from Roland.
+    for tk, tg, fd in db.execute("SELECT target_kind, target, field FROM current_labels WHERE status = 'proposed' "
+                                 "AND source LIKE 'rule:%' AND source NOT IN (?, ?)", (ucs.RULE, ucs.CUES)).fetchall():
+        if (tk, tg, fd) not in written:
+            db.execute("INSERT INTO labels (target_kind, target, field, value, source, confidence, status, at) "
+                       "VALUES (?, ?, ?, NULL, ?, NULL, 'rejected', ?)", (tk, tg, fd, ucs.RULE, at))
+            n["withdrawn"] += 1
     event(db, "labeled", at, actor=ucs.RULE, scope=storage, ucs_version=ucs.UCS_VERSION, **n)
     db.execute("INSERT INTO meta VALUES (?, ?)", (key, json.dumps({"at": at, **n})))
     db.commit()
