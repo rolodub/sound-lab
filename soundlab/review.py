@@ -26,19 +26,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import registry, ucs
+from . import jobs, proxies, registry, ucs
 
 PAGE = Path(__file__).with_name("review_page.html")
 FIELDS = {"ucs_catid", "kind_of_sound", "folder_role"}
 ROLES = ("thematic", "mixed", "production_rushes", "sessions", "no_audio", "unknown", "ignored")
-AUDIO_TYPES = {".wav": "audio/wav", ".bwf": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
+AUDIO_TYPES = {".m4a": "audio/mp4", ".wav": "audio/wav", ".bwf": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
                ".aifc": "audio/aiff", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg",
                ".m4a": "audio/mp4"}
 
 
 class Review:
-    def __init__(self, db_path: str, library: str, storage: str = "truenas"):
+    def __init__(self, db_path: str, library: str, storage: str = "truenas", proxies_root: str = "/proxies"):
         self.db_path, self.library, self.storage = db_path, Path(library), storage
+        self.proxies_root = Path(proxies_root)
         self.ucs = ucs.load()
         self.by_id = {e["catid"]: e for e in self.ucs}
         self.folded = [(e, ucs.fold(" ".join(e[k] or "" for k in ("catid", "category", "subcategory", "category_fr",
@@ -114,12 +115,22 @@ class Review:
         off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 50)), 200)
         return {"total": total, "audio_total": sum(r["audio"] for r in rows), "rows": rows[off:off + lim]}
 
-    def folder(self, target: str) -> dict:
+    def folder(self, target: str, opened: bool = True) -> dict:
+        """One folder's files. Opening it is an event: the files the browser cannot play get their
+        proxy first (rule proxy-when-roland-opens-a-folder, priority 0)."""
         share, _, folder = target.partition("/")
+        if opened and target in self.stats():
+            w = jobs.connect(self.db_path)
+            registry.event(w, "review_folder_opened", time.time(), actor="roland", target=target)
+            w.commit()
+            w.close()
         with self.db() as c:
             files = [dict(r) for r in c.execute(
-                "SELECT i.relpath, a.id AS asset, a.media, a.ext, round(a.duration_s, 1) AS seconds, "
-                "a.sample_rate, a.channels, json_extract(a.embedded, '$.bext_description') AS description "
+                "SELECT i.relpath, a.id AS asset, a.media, a.ext, a.container, a.codec, a.channels, "
+                "round(a.duration_s, 1) AS seconds, a.sample_rate, "
+                "json_extract(a.embedded, '$.bext_description') AS description, "
+                "(SELECT i2.relpath FROM derivations d JOIN instances i2 ON i2.asset_id = d.child AND i2.storage = "
+                "'tower-nvme' AND i2.present = 1 WHERE d.parent = a.id AND d.operation = 'proxy' LIMIT 1) AS proxy "
                 "FROM instances i LEFT JOIN assets a ON a.id = i.asset_id "
                 "WHERE i.storage = ? AND i.present = 1 AND i.share = ? AND i.folder = ? ORDER BY i.relpath LIMIT 300",
                 (self.storage, share, folder))]
@@ -128,8 +139,14 @@ class Review:
             f["name"] = f.pop("relpath").rsplit("/", 1)[-1]
             lab = per_file.get(f["asset"], {}).get("ucs_catid")
             f["ucs"] = self.ucs_entry(lab["value"]) if lab and lab.get("value") else None
-            f["playable"] = (f.get("ext") or "") in AUDIO_TYPES
-        return {"target": target, "files": files}
+            reason = proxies.needs_proxy(f) if f.get("asset") else "no content"
+            f["listen"] = "direct" if reason is None else ("proxy" if f.pop("proxy") else
+                                                           ("preparing" if f.get("media") == "audio" else "none"))
+            f.pop("proxy", None)
+            f["playable"] = f["listen"] in ("direct", "proxy")
+            for k in ("container", "codec", "channels", "media"):
+                f.pop(k, None)
+        return {"target": target, "files": files, "preparing": sum(f["listen"] == "preparing" for f in files)}
 
     def search(self, text: str) -> list[dict]:
         words = ucs.fold(text).split()
@@ -144,15 +161,26 @@ class Review:
         return [self.ucs_entry(e["catid"]) for _, _, e in scored[:25]]
 
     def audio_path(self, asset: str) -> Path | None:
+        """The file to send for listening: the original when the browser plays it, else its proxy."""
         if not re.fullmatch(r"[0-9a-f]{64}", asset):
             return None
         with self.db() as c:
-            r = c.execute("SELECT share, relpath FROM instances WHERE asset_id = ? AND storage = ? AND present = 1 "
-                          "LIMIT 1", (asset, self.storage)).fetchone()
-        if not r:
+            a = c.execute("SELECT * FROM assets WHERE id = ?", (asset,)).fetchone()
+            if not a:
+                return None
+            if proxies.needs_proxy(dict(a)) is None:
+                r = c.execute("SELECT share, relpath FROM instances WHERE asset_id = ? AND storage = ? AND present = 1 "
+                              "LIMIT 1", (asset, self.storage)).fetchone()
+                root, rel = self.library, (r and f"{r['share']}/{r['relpath']}")
+            else:
+                r = c.execute("SELECT i.relpath FROM derivations d JOIN instances i ON i.asset_id = d.child AND "
+                              "i.storage = 'tower-nvme' AND i.present = 1 WHERE d.parent = ? AND d.operation = 'proxy' "
+                              "LIMIT 1", (asset,)).fetchone()
+                root, rel = self.proxies_root, (r and r["relpath"])
+        if not rel:
             return None
-        p = (self.library / r["share"] / r["relpath"]).resolve()
-        return p if self.library.resolve() in p.parents and p.suffix.lower() in AUDIO_TYPES else None
+        p = (root / rel).resolve()
+        return p if root.resolve() in p.parents and p.suffix.lower() in AUDIO_TYPES else None
 
     def decide(self, body: dict) -> dict:
         kind, target, field = body.get("target_kind"), body.get("target"), body.get("field")
@@ -217,7 +245,8 @@ def make_handler(rv: Review, password: str):
                 if u.path == "/api/folders":
                     return self.send(200, json.dumps(rv.folders(q), ensure_ascii=False).encode())
                 if u.path == "/api/folder":
-                    return self.send(200, json.dumps(rv.folder(q.get("target", "")), ensure_ascii=False).encode())
+                    return self.send(200, json.dumps(rv.folder(q.get("target", ""), opened=q.get("poll") != "1"),
+                                                     ensure_ascii=False).encode())
                 if u.path == "/api/ucs":
                     return self.send(200, json.dumps(rv.search(q.get("q", "")), ensure_ascii=False).encode())
                 if u.path.startswith("/api/audio/"):
@@ -279,11 +308,11 @@ def make_handler(rv: Review, password: str):
     return H
 
 
-def serve(db: str, library: str, port: int, host: str = "0.0.0.0"):
+def serve(db: str, library: str, port: int, host: str = "0.0.0.0", proxies_root: str = "/proxies"):
     password = os.environ.get("REVIEW_PASSWORD", "")
     if len(password) < 8:
         raise SystemExit("REVIEW_PASSWORD missing or too short")
-    rv = Review(db, library)
+    rv = Review(db, library, proxies_root=proxies_root)
     rv.stats()
     httpd = ThreadingHTTPServer((host, port), make_handler(rv, password))
     print(f"review on {host}:{port} ({time.strftime('%H:%M')})", flush=True)

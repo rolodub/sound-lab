@@ -55,6 +55,14 @@ def main(argv=None) -> int:
     rv.add_argument("--db", required=True)
     rv.add_argument("--library", required=True, help="where the storage's shares are mounted (read-only)")
     rv.add_argument("--port", type=int, default=8795)
+    rv.add_argument("--proxies", default="/proxies", help="where the proxies are (read-only here)")
+    wk = sub.add_parser("worker", help="event dispatcher + media job workers (proxies), forever")
+    wk.add_argument("--db", required=True)
+    wk.add_argument("--library", required=True)
+    wk.add_argument("--proxies", required=True)
+    wk.add_argument("--threads", type=int, default=2)
+    js = sub.add_parser("jobs", help="counts of jobs by kind and state")
+    js.add_argument("--db", required=True)
     st = sub.add_parser("registry-status", help="counts of assets, instances, events, labels")
     st.add_argument("--db", required=True)
     a = ap.parse_args(argv)
@@ -74,7 +82,14 @@ def main(argv=None) -> int:
                          a.renamed)
     elif a.cmd == "review":
         from . import review
-        review.serve(a.db, a.library, a.port)
+        review.serve(a.db, a.library, a.port, proxies_root=a.proxies)
+    elif a.cmd == "worker":
+        from . import jobs
+        jobs.serve(a.db, a.library, a.proxies, threads=a.threads)
+    elif a.cmd == "jobs":
+        from . import jobs
+        import json
+        print(json.dumps(jobs.stats(a.db), indent=1))
     elif a.cmd == "propose-ucs":
         from . import registry
         logging.info("done: %s", registry.propose_ucs(a.db, a.storage, a.report))

@@ -70,7 +70,7 @@ const T = {
         min:"min", proposal:"Proposition", none:"aucune proposition", accept:"Valider", acceptKey:"Entrée", change:"Changer de catégorie",
         noCat:"Aucune catégorie ne convient", search:"Chercher dans UCS (français ou anglais)…", kind:"Type de son", role:"Rôle du dossier",
         save:"Enregistrer", saved:"Enregistré", decided:"validé", byYou:"ta décision", machine:"proposition de la machine",
-        filesTitle:"Fichiers", name:"Nom", dur:"Durée", perFile:"Proposition par fichier", play:"écouter",
+        filesTitle:"Fichiers", name:"Nom", dur:"Durée", perFile:"Proposition par fichier", play:"écouter", preparing:"⏳ préparation de l'écoute", noListen:"pas d'écoute",
         todo:"À faire", done:"Faits", allStatus:"Tous", sortAudio:"Tri : nombre de fichiers", sortConf:"Tri : confiance la plus basse",
         sortPath:"Tri : chemin", filter:"Filtrer par chemin…", more:"Charger plus",
         keys:"Raccourcis : Entrée = valider · j/k = suivant/précédent · / = chercher une catégorie",
@@ -81,7 +81,7 @@ const T = {
         min:"min", proposal:"Proposal", none:"no proposal", accept:"Accept", acceptKey:"Enter", change:"Change the category",
         noCat:"No category fits", search:"Search UCS (English or French)…", kind:"Kind of sound", role:"Folder role",
         save:"Save", saved:"Saved", decided:"done", byYou:"your decision", machine:"machine proposal",
-        filesTitle:"Files", name:"Name", dur:"Length", perFile:"Per-file proposal", play:"listen",
+        filesTitle:"Files", name:"Name", dur:"Length", perFile:"Per-file proposal", play:"listen", preparing:"⏳ preparing playback", noListen:"no playback",
         todo:"To do", done:"Done", allStatus:"All", sortAudio:"Sort: number of files", sortConf:"Sort: lowest confidence",
         sortPath:"Sort: path", filter:"Filter by path…", more:"Load more",
         keys:"Keys: Enter = accept · j/k = next/previous · / = search a category",
@@ -141,6 +141,19 @@ async function pick(i) {
   current = {row:r, detail: await api("/api/folder?target=" + encodeURIComponent(r.target))};
   choice = r.ucs ? {catid:r.catid, ...r.ucs} : null;
   renderDetail(current);
+  poll(r.target);
+}
+let pollTimer;
+function poll(target) {                // proxies being made: refresh the file list until ready
+  clearTimeout(pollTimer);
+  if (!current || current.row.target !== target || !current.detail.preparing) return;
+  pollTimer = setTimeout(async () => {
+    if (!current || current.row.target !== target) return;
+    const playing = !$("player")?.paused;
+    current.detail = await api("/api/folder?poll=1&target=" + encodeURIComponent(target));
+    if (!playing) renderDetail(current);
+    poll(target);
+  }, 4000);
 }
 function renderDetail({row, detail}) {
   const kinds = Object.keys(t("kinds")).map(k => `<option value="${k}" ${row.kind === k || (!row.kind && !k) ? "selected" : ""}>${t("kinds")[k]}</option>`).join("");
@@ -168,7 +181,7 @@ function renderDetail({row, detail}) {
     <table><tr><th>${t("name")}</th><th>${t("dur")}</th><th>${t("perFile")}</th><th></th></tr>
     ${detail.files.map(f => `<tr><td>${esc(f.name)}${f.description ? `<div class="muted">${esc(f.description)}</div>` : ""}</td>
       <td>${f.seconds ?? ""}${f.seconds != null ? " s" : ""}</td><td>${f.ucs ? `<b>${esc(f.ucs.catid)}</b> ${esc(ucsName(f.ucs))}` : ""}</td>
-      <td>${f.playable && f.asset ? `<button data-play="${f.asset}">▶ ${t("play")}</button>` : ""}</td></tr>`).join("")}
+      <td>${f.playable && f.asset ? `<button data-play="${f.asset}">▶ ${t("play")}</button>` : f.listen === "preparing" ? `<span class="muted">${t("preparing")}</span>` : ""}</td></tr>`).join("")}
     </table><audio id="player" controls style="width:100%;margin-top:10px"></audio>`;
   $("accept").onclick = accept;
   $("nocat").onclick = () => decide("ucs_catid", null, "rejected");

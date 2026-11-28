@@ -1,0 +1,6 @@
+[
+ {"name": "proxy-when-roland-opens-a-folder", "match": {"type": "review_folder_opened"}, "for": "folder",
+  "job": "proxy", "priority": 0, "window": "any"},
+ {"name": "proxy-backfill-off-peak", "match": {"type": "ingested"}, "for": "asset",
+  "job": "proxy", "priority": 9, "window": "offpeak"}
+]
