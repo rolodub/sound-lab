@@ -32,6 +32,9 @@ measurement; nothing modifies the original files.
 
 - Schema: `assets`, `clips`, `labels` (with history), `folders`, `analyses`, `embeddings`,
   `jobs`, `exports` in the SQLite database (WAL); the phase 0 catalog is imported.
+  **Done 2026-11-28 (asset registry, decision 0016)**: `soundlab.sqlite` with assets by content
+  (185,471), instances on both NAS (421,290), append-only events and labels, rescan; 4,235
+  folders to label. Next: UCS list + folder proposals + accept/correct screen.
 - **Readers for what phase 0 could not read** (inventory 2026-11-20): **Pyramix `.pmf`**
   (22,483 files, 207 GB — confirmed Pyramix media); Sound Designer II data forks without their
   resource fork (`.L/.R/.M/.S`, ~2,800 files: raw PCM, format set per library and checked by
