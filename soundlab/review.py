@@ -30,7 +30,7 @@ from . import registry, ucs
 
 PAGE = Path(__file__).with_name("review_page.html")
 FIELDS = {"ucs_catid", "kind_of_sound", "folder_role"}
-ROLES = ("thematic", "mixed", "production_rushes", "sessions", "no_audio", "unknown")
+ROLES = ("thematic", "mixed", "production_rushes", "sessions", "no_audio", "unknown", "ignored")
 AUDIO_TYPES = {".wav": "audio/wav", ".bwf": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
                ".aifc": "audio/aiff", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg",
                ".m4a": "audio/mp4"}

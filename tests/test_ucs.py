@@ -82,3 +82,10 @@ def test_a_new_rule_version_withdraws_what_it_no_longer_proposes(seeded, monkeyp
     cur = dict(((t, f), (v, s)) for t, f, v, s in db.execute("SELECT target, field, value, status FROM current_labels"))
     assert cur[("x" * 64, "ucs_catid")] == (None, "rejected")             # withdrawn, history kept
     assert cur[("SonoFilms/Portes/Metal", "folder_role")] == ("thematic", "accepted")   # Roland's stays
+
+
+def test_pro_tools_fade_files_are_ignored():
+    """Roland 2026-11-28: every "Fade Files" folder holds Pro Tools' computed fades."""
+    assert ucs.path_cues("SecuFilms", "SEVERN/SEV_Montage/Fade Files")["ignored"]
+    assert ucs.path_cues("SonoFilms", "X/Bob 2/Fade Files/sub")["ignored"]
+    assert not ucs.path_cues("SonoFilms", "Ambiances/Fondu enchaîné")["ignored"]

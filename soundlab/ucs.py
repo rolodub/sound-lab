@@ -20,8 +20,8 @@ from collections import Counter, defaultdict
 
 DATA = os.path.join(os.path.dirname(__file__), "data", "ucs-8.2.1.csv")
 UCS_VERSION = "8.2.1"
-RULE = "rule:ucs-terms@2"
-CUES = "rule:path-cues@2"
+RULE = "rule:ucs-terms@3"
+CUES = "rule:path-cues@3"
 
 STOP = set("""
 a an and the of on in at to for with by from or vs de du des la le les l d et en au aux un une sur sous par pour
@@ -166,20 +166,26 @@ KIND_CUES = [  # (kind, regex on the folded path, weight)
 # Production rushes (recorder folders like "20121102.AAD", "07Y03M28", RUSHES, DIRECTS): takes of
 # dialogue, labelled later by scene and take, not by a UCS category. Wild tracks (sons seuls) keep one.
 RUSH_CUES = r"\b(rushes?|rush son|directs?|direct du|sons? directs?)\b|\baad\b|\b\d{2}y\d{2}m\d{2}\b"
+# Ignored (Roland, 2026-11-28): "Fade Files" folders hold the fades Pro Tools computed for a
+# session, not sounds of the library.
+IGNORE_CUES = r"\bfade files?\b"
 SESSION_CUES = r"\b(sessions?|session file backups|aafs?|omf|backups?|fade files|region groups|plug in settings)\b"
 
 
 def path_cues(share: str, folder: str) -> dict:
     """{'kind': (value, confidence) | None, 'library': bool, 'session_folder': bool} from the path."""
     p = fold(f"{share} {folder}")
+    if re.search(IGNORE_CUES, p):
+        return {"kind": None, "library": False, "session_folder": True, "rushes": False, "ignored": True}
     if any(v in p for v in VENDORS):
-        return {"kind": ("commercial_library", 0.9), "library": True, "session_folder": False, "rushes": False}
+        return {"kind": ("commercial_library", 0.9), "library": True, "session_folder": False, "rushes": False,
+                "ignored": False}
     best = None
     for kind, rx, w in KIND_CUES:
         if re.search(rx, p) and (best is None or w > best[1]):
             best = (kind, w)
     return {"kind": best, "library": False, "session_folder": bool(re.search(SESSION_CUES, p)),
-            "rushes": bool(re.search(RUSH_CUES, p))}
+            "rushes": bool(re.search(RUSH_CUES, p)), "ignored": False}
 
 
 def folder_proposal(file_best: list[tuple[str | None, float]], min_share: float = 0.6) -> tuple[str, str | None, float]:

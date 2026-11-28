@@ -326,7 +326,7 @@ def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None =
     for share, folder, relpath, aid, media, emb in rows:
         folders[(share, folder)].append((relpath, aid, media, json.loads(emb) if emb else {}))
     at = time.time()
-    n = {"folders": 0, "thematic": 0, "mixed": 0, "unknown": 0, "no_audio": 0, "production_rushes": 0,
+    n = {"folders": 0, "thematic": 0, "mixed": 0, "unknown": 0, "no_audio": 0, "production_rushes": 0, "ignored": 0,
          "file_labels": 0, "withdrawn": 0}
     report = []
 
@@ -346,6 +346,11 @@ def propose_ucs(db_path: str, storage: str = "truenas", report_csv: str | None =
         target = f"{share}/{folder}"
         cues = ucs.path_cues(share, folder)
         audio = [f for f in files if f[2] == "audio" and f[1]]
+        if cues.get("ignored"):                       # Pro Tools fades (Roland): no category, no kind
+            add("folder", target, "folder_role", "ignored", ucs.CUES, 1.0)
+            n["ignored"] += 1
+            report.append([share, folder, len(files), len(audio), "ignored", "", "", "", "", 1.0])
+            continue
         if cues["kind"]:
             add("folder", target, "kind_of_sound", cues["kind"][0], ucs.CUES, cues["kind"][1])
         if not audio:

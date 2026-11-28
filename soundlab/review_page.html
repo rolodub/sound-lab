@@ -74,7 +74,7 @@ const T = {
         todo:"À faire", done:"Faits", allStatus:"Tous", sortAudio:"Tri : nombre de fichiers", sortConf:"Tri : confiance la plus basse",
         sortPath:"Tri : chemin", filter:"Filtrer par chemin…", more:"Charger plus",
         keys:"Raccourcis : Entrée = valider · j/k = suivant/précédent · / = chercher une catégorie",
-        roles:{thematic:"Thématique", mixed:"Mélangé", production_rushes:"Rushes de tournage", sessions:"Sessions", no_audio:"Sans audio", unknown:"Sans indice", all:"Tous les rôles"},
+        roles:{thematic:"Thématique", mixed:"Mélangé", production_rushes:"Rushes de tournage", sessions:"Sessions", no_audio:"Sans audio", unknown:"Sans indice", ignored:"Ignoré (fondus Pro Tools…)", all:"Tous les rôles"},
         kinds:{"":"—", foley:"Bruitage", field_recording:"Prise de son extérieure", production_sound:"Son direct (tournage)",
                studio_recording:"Enregistrement studio", commercial_library:"Sonothèque commerciale", synthesised:"Synthèse", mix_stem:"Mixage / stem"} },
   en: { title:"Sound Lab · folder review", pick:"Pick a folder on the left.", folders:"folders", files:"files", audio:"audio",
@@ -85,7 +85,7 @@ const T = {
         todo:"To do", done:"Done", allStatus:"All", sortAudio:"Sort: number of files", sortConf:"Sort: lowest confidence",
         sortPath:"Sort: path", filter:"Filter by path…", more:"Load more",
         keys:"Keys: Enter = accept · j/k = next/previous · / = search a category",
-        roles:{thematic:"Thematic", mixed:"Mixed", production_rushes:"Production rushes", sessions:"Sessions", no_audio:"No audio", unknown:"No clue", all:"All roles"},
+        roles:{thematic:"Thematic", mixed:"Mixed", production_rushes:"Production rushes", sessions:"Sessions", no_audio:"No audio", unknown:"No clue", ignored:"Ignored (Pro Tools fades…)", all:"All roles"},
         kinds:{"":"—", foley:"Foley", field_recording:"Field recording", production_sound:"Production sound",
                studio_recording:"Studio recording", commercial_library:"Commercial library", synthesised:"Synthesised", mix_stem:"Mix / stem"} },
 };
@@ -102,7 +102,7 @@ function applyLang() {
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
   $("lang-fr").classList.toggle("on", lang === "fr"); $("lang-en").classList.toggle("on", lang === "en");
   const r = $("f-role").value || "thematic", s = $("f-status").value || "todo", so = $("f-sort").value || "audio";
-  $("f-role").innerHTML = ["thematic","mixed","production_rushes","sessions","no_audio","unknown","all"].map(k => `<option value="${k}">${t("roles")[k]}</option>`).join("");
+  $("f-role").innerHTML = ["thematic","mixed","production_rushes","sessions","no_audio","unknown","ignored","all"].map(k => `<option value="${k}">${t("roles")[k]}</option>`).join("");
   $("f-status").innerHTML = [["todo","todo"],["done","done"],["all","allStatus"]].map(([v,k]) => `<option value="${v}">${t(k)}</option>`).join("");
   $("f-sort").innerHTML = [["audio","sortAudio"],["confidence","sortConf"],["path","sortPath"]].map(([v,k]) => `<option value="${v}">${t(k)}</option>`).join("");
   $("f-role").value = r; $("f-status").value = s; $("f-sort").value = so;
@@ -144,7 +144,7 @@ async function pick(i) {
 }
 function renderDetail({row, detail}) {
   const kinds = Object.keys(t("kinds")).map(k => `<option value="${k}" ${row.kind === k || (!row.kind && !k) ? "selected" : ""}>${t("kinds")[k]}</option>`).join("");
-  const roles = ["thematic","mixed","production_rushes","sessions","no_audio","unknown"].map(k => `<option value="${k}" ${row.role === k ? "selected" : ""}>${t("roles")[k]}</option>`).join("");
+  const roles = ["thematic","mixed","production_rushes","sessions","no_audio","unknown","ignored"].map(k => `<option value="${k}" ${row.role === k ? "selected" : ""}>${t("roles")[k]}</option>`).join("");
   $("detail").innerHTML = `
     <h2>${esc(row.target)}</h2>
     <div class="muted">${row.audio} ${t("audio")} · ${row.files} ${t("files")} · ${row.minutes} ${t("min")}</div>
