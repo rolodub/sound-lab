@@ -87,3 +87,14 @@ def test_a_failing_job_is_retried_then_dead(seeded, tmp_path, monkeypatch):  # n
     assert state["state"] == "dead" and state["attempts"] == 3 and "boom" in state["error"]
     types = [t for (t,) in db.execute("SELECT type FROM events WHERE type LIKE 'job_%'")]
     assert types == ["job_failed", "job_failed", "job_dead"]
+
+
+def test_pause_file_stops_new_jobs(seeded, tmp_path, monkeypatch):  # noqa: F811
+    reg = seeded[0]
+    jobs.dispatch(reg)
+    monkeypatch.setattr(jobs, "in_window", lambda w, now=None, offpeak=None: True)
+    monkeypatch.setattr(jobs, "PAUSE", str(tmp_path / "PAUSE"))
+    (tmp_path / "PAUSE").touch()
+    assert jobs.claim(jobs.connect(reg)) is None
+    (tmp_path / "PAUSE").unlink()
+    assert jobs.claim(jobs.connect(reg)) is not None

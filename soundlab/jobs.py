@@ -26,6 +26,9 @@ from . import proxies, registry
 log = logging.getLogger("soundlab.jobs")
 RULES = Path(__file__).with_name("data") / "rules.json"
 OFFPEAK = os.environ.get("SOUNDLAB_OFFPEAK", "22:04-06:04")
+# While this file exists no job starts (a running one finishes): a benchmark that measures the
+# CPU, e.g. the MoE bench whose experts run on the CPU, pauses the workers (2026-11-28).
+PAUSE = os.environ.get("SOUNDLAB_PAUSE_FILE", "/data/PAUSE")
 MAX_ATTEMPTS = 3
 
 SCHEMA = """
@@ -133,6 +136,8 @@ def dispatch(db_path: str, batch: int = 5000) -> int:
 
 def claim(db) -> sqlite3.Row | None:
     """Take the most urgent runnable job (its window open), with a 30-minute lease."""
+    if os.path.exists(PAUSE):
+        return None
     now = time.time()
     windows = ["any"] + (["offpeak"] if in_window("offpeak", now) else [])
     q = (f"UPDATE jobs SET state = 'running', attempts = attempts + 1, lease_until = ?, updated_at = ? WHERE id = ("
