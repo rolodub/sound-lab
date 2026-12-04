@@ -72,6 +72,12 @@ measurement; nothing modifies the original files.
 - Audio embeddings (CLAP-type) for every clip; sound tags; short descriptions by a local
   audio-language model; label propagation from labelled folders to similar sounds.
 - Vector index (LanceDB or `sqlite-vec`, one dataset per rights space), chosen by benchmark.
+  **Started 2026-12-04 (Roland: LanceDB)**: `soundlab embed-bench` — 4,000 sounds balanced over the
+  proposed UCS categories, 200 query sounds; three pinned candidates (LAION CLAP large and base,
+  AST/AudioSet); LanceDB one table per model; precision@10 against the proposed categories (other
+  folders only, with the chance level), text search for CLAP; GPU image `Dockerfile.embed`, night
+  run under a GPU lease (home-infra `sound-lab-embed-bench.timer`); Roland listens and votes on the
+  review screen at `/bench`.
 - **Search**: by text ("heavy metal door, slow, reverberant, interior") and **by similar
   sound**; filters (category, origin, format, duration, quality).
 - **Triage**: uncertain predictions first, one key to confirm or correct (active learning).

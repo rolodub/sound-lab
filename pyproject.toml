@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "numpy>=2"]   # numpy: the embedding benchmark metrics (the GPU image pins its own)
 
 [build-system]
 requires = ["setuptools>=68"]

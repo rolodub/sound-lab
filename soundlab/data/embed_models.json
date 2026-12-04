@@ -1,0 +1,35 @@
+{
+ "_doc": "Candidate audio embedding models (roadmap phase 3). Pinned by commit; weights checked by sha256 when the GPU image is built (soundlab/fetch_models.py). Licences checked 2026-12-04.",
+ "models": {
+  "clap-general": {
+   "repo": "laion/larger_clap_general",
+   "revision": "ada0c23a36c4e8582805bb38fec3905903f18b41",
+   "kind": "clap",
+   "rate": 48000,
+   "licence": "apache-2.0",
+   "weights": "pytorch_model.bin",
+   "sha256": "314eb00cce6ad68d25237b8446b659ccdb136ed4672c1bca470f142f72455026",
+   "about": "CLAP HTSAT large, LAION, trained on general audio (sound effects, ambiences)"
+  },
+  "clap-base": {
+   "repo": "laion/clap-htsat-unfused",
+   "revision": "8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a",
+   "kind": "clap",
+   "rate": 48000,
+   "licence": "apache-2.0",
+   "weights": "pytorch_model.bin",
+   "sha256": "1cd3c601bc4afe0fa87be3de4c13dd2cfadd249fac1e29acf74a9b296c3219bb",
+   "about": "CLAP HTSAT base, LAION, the first public CLAP (reference point)"
+  },
+  "ast-audioset": {
+   "repo": "MIT/ast-finetuned-audioset-10-10-0.4593",
+   "revision": "f826b80d28226b62986cc218e5cec390b1096902",
+   "kind": "ast",
+   "rate": 16000,
+   "licence": "bsd-3-clause",
+   "weights": "model.safetensors",
+   "sha256": "ae0c1e2ad4e1381d851fa9bf298ba13ebc9c5a914cdee2dbe427a6583869924d",
+   "about": "Audio Spectrogram Transformer fine-tuned on AudioSet (sound only, no text search)"
+  }
+ }
+}

@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import jobs, proxies, registry, ucs
 
 PAGE = Path(__file__).with_name("review_page.html")
+BENCH_PAGE = Path(__file__).with_name("bench_page.html")   # phase 3: listening to the embedding benchmark
 FIELDS = {"ucs_catid", "kind_of_sound", "folder_role"}
 ROLES = ("thematic", "mixed", "production_rushes", "sessions", "no_audio", "unknown", "ignored")
 AUDIO_TYPES = {".m4a": "audio/mp4", ".wav": "audio/wav", ".bwf": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
@@ -46,6 +47,38 @@ class Review:
                                                                      "subcategory_fr", "synonyms", "synonyms_fr"))))
                        for e in self.ucs]
         self._stats = None
+        self.bench_dir = Path(db_path).parent / "bench"
+
+    def bench(self) -> dict:
+        """The latest embedding benchmark and Roland's votes (which model found the best neighbours)."""
+        f = self.bench_dir / "embed-latest.json"
+        if not f.is_file():
+            return {"available": False}
+        report = json.loads(f.read_text())
+        votes: dict[str, str] = {}
+        vf = self.bench_dir / "votes.jsonl"
+        if vf.is_file():
+            for line in vf.read_text().splitlines():
+                try:
+                    v = json.loads(line)
+                except ValueError:
+                    continue
+                if v.get("report") == report.get("created_at"):
+                    votes[v["query"]] = v["model"]           # the latest vote per query wins
+        return {"available": True, **report, "votes": votes}
+
+    def vote(self, body: dict) -> dict:
+        """Roland's choice for one query sound: the model whose neighbours sound most like it
+        ("none" when no model is right). Appended, never rewritten."""
+        report = self.bench()
+        query, model = str(body.get("query", "")), str(body.get("model", ""))
+        if not report.get("available") or not re.fullmatch(r"[0-9a-f]{64}", query):
+            raise ValueError("no such query")
+        if model not in (*report["models"], "none") or query not in {q["asset"] for q in report["queries"]}:
+            raise ValueError("no such model or query")
+        with open(self.bench_dir / "votes.jsonl", "a") as f:
+            f.write(json.dumps({"report": report["created_at"], "query": query, "model": model, "at": time.time()}) + "\n")
+        return {"ok": True}
 
     def db(self) -> sqlite3.Connection:
         c = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=10)
@@ -242,6 +275,12 @@ def make_handler(rv: Review, password: str):
                     return self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8",
                                      {"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                       "script-src 'self' 'unsafe-inline'; media-src 'self'"})
+                if u.path == "/bench":
+                    return self.send(200, BENCH_PAGE.read_bytes(), "text/html; charset=utf-8",
+                                     {"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                      "script-src 'self' 'unsafe-inline'; media-src 'self'"})
+                if u.path == "/api/bench":
+                    return self.send(200, json.dumps(rv.bench(), ensure_ascii=False).encode())
                 if u.path == "/api/folders":
                     return self.send(200, json.dumps(rv.folders(q), ensure_ascii=False).encode())
                 if u.path == "/api/folder":
@@ -293,14 +332,15 @@ def make_handler(rv: Review, password: str):
         def do_POST(self):
             if not self.guard():
                 return
-            if urlparse(self.path).path != "/api/label":
+            path = urlparse(self.path).path
+            if path not in ("/api/label", "/api/bench/vote"):
                 return self.send(404, b"{}")
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 if n > 10000:
                     raise ValueError("too large")
                 body = json.loads(self.rfile.read(n) or b"{}")
-                out = rv.decide(body)
+                out = rv.decide(body) if path == "/api/label" else rv.vote(body)
                 return self.send(200, json.dumps(out).encode())
             except (ValueError, json.JSONDecodeError, sqlite3.Error) as e:
                 return self.send(400, json.dumps({"error": str(e)}).encode())

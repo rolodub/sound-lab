@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound Lab · banc d'essai des empreintes</title>
+<style>
+:root { --bg:#f4f2ec; --panel:#fbfaf6; --ink:#1b1d22; --muted:#666b73; --line:#d9d4c7; --accent:#1f6f78; --ok:#2e7d32; --warn:#b26a00; --sel:#e6efe9; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171b; --panel:#1d2026; --ink:#e9e6df; --muted:#9aa0a8; --line:#323640; --accent:#58b0b9; --ok:#7ccf80; --warn:#f0b35a; --sel:#22302c; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.4 -apple-system, "Segoe UI", Inter, sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; gap:16px; align-items:baseline; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+header h1 { font-size:18px; margin:0; }
+a { color:var(--accent); }
+.muted { color:var(--muted); font-size:13px; }
+button { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; }
+button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+section { padding:12px 16px; }
+table { border-collapse:collapse; width:100%; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; font-variant-numeric:tabular-nums; }
+.wrap { overflow-x:auto; }
+.query { background:var(--panel); border:1px solid var(--line); border-radius:8px; margin:12px 0; padding:12px; }
+.query h3 { margin:0 0 4px; font-size:15px; word-break:break-all; }
+.cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; margin-top:8px; }
+.col h4 { margin:0 0 6px; font-size:14px; display:flex; gap:8px; align-items:center; justify-content:space-between; }
+.n { display:flex; gap:6px; align-items:center; padding:3px 0; font-size:13px; }
+.n .name { word-break:break-all; }
+.n.same .cat { color:var(--ok); font-weight:600; }
+.cat { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--muted); }
+.play { min-width:30px; padding:2px 6px; }
+.nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.voted { color:var(--ok); font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Banc d'essai des empreintes audio</h1>
+  <span class="muted" id="meta"></span>
+  <a href="/" style="margin-left:auto">← Revue des dossiers</a>
+</header>
+<section id="summary"><p class="muted">Chargement…</p></section>
+<section>
+  <div class="nav">
+    <button id="prev">← Précédent</button>
+    <span id="pos" class="muted"></span>
+    <button id="next">Suivant →</button>
+    <span class="muted">Pour chaque son, écoute ses voisins (pris dans d'autres dossiers) et choisis le modèle qui a trouvé les sons les plus proches.</span>
+  </div>
+  <div id="query"></div>
+</section>
+<audio id="player"></audio>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let data = null, i = 0;
+const player = $("player");
+let playing = null;
+function play(asset, btn) {
+  if (playing === btn && !player.paused) { player.pause(); btn.textContent = "▶"; return; }
+  if (playing) playing.textContent = "▶";
+  player.src = "/api/audio/" + asset; player.play().catch(() => {});
+  playing = btn; btn.textContent = "■";
+}
+player.onended = () => { if (playing) playing.textContent = "▶"; };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const pct = x => x == null ? "–" : Math.round(x * 100) + " %";
+
+function summary() {
+  const models = Object.entries(data.models);
+  const votes = Object.values(data.votes || {});
+  const count = m => votes.filter(v => v === m).length;
+  let h = `<p class="muted">${data.corpus} sons dans ${data.categories} catégories UCS, ${data.queries.length} sons de test, `
+        + `les ${data.seconds_per_sound} premières secondes de chaque son. ${esc(data.labels_note)}.</p>`;
+  h += `<div class="wrap"><table><tr><th>Modèle</th><th title="Part des 10 voisins (autres dossiers) de la même catégorie">Même catégorie (autres dossiers)</th>`
+     + `<th>Hasard</th><th title="Tous voisins confondus">Même catégorie (tous)</th><th title="Voisins venant du même dossier">Même dossier</th>`
+     + `<th title="Recherche par texte : la description UCS retrouve sa catégorie">Recherche texte</th><th>Sons/s</th><th>Tes votes</th></tr>`;
+  for (const [k, m] of models) {
+    const t = m.text && m.text.length ? m.text.reduce((a, x) => a + x.p_at_k, 0) / m.text.length : null;
+    h += `<tr><td><b>${esc(k)}</b><br><span class="muted">${esc(m.about)} · ${esc(m.licence)}</span></td>`
+       + `<td><b>${pct(m.p_at_k_other_folders)}</b></td><td>${pct(m.chance_other_folders)}</td><td>${pct(m.p_at_k)}</td>`
+       + `<td>${pct(m.same_folder_share)}</td><td>${t == null ? "—" : pct(t)}</td><td>${m.sounds_per_second}</td><td>${count(k)}</td></tr>`;
+  }
+  h += `</table></div><p class="muted">Aucun modèle juste : ${count("none")} · votes : ${votes.length} / ${data.queries.length}</p>`;
+  $("summary").innerHTML = h;
+}
+
+function show() {
+  const q = data.queries[i];
+  $("pos").textContent = `${i + 1} / ${data.queries.length}`;
+  const vote = (data.votes || {})[q.asset];
+  let h = `<div class="query"><h3><button class="play" data-a="${q.asset}">▶</button> ${esc(q.name)}</h3>`
+        + `<div class="muted"><span class="cat">${esc(q.catid)}</span> · ${esc(q.folder)}</div><div class="cols">`;
+  for (const [k, list] of Object.entries(q.neighbours)) {
+    h += `<div class="col"><h4>${esc(k)} <button data-vote="${esc(k)}" class="${vote === k ? "on" : ""}">Le meilleur</button></h4>`;
+    for (const n of list) {
+      h += `<div class="n ${n.catid === q.catid ? "same" : ""}"><button class="play" data-a="${n.asset}">▶</button>`
+         + `<span><span class="name">${esc(n.name)}</span><br><span class="cat">${esc(n.catid)}</span> <span class="muted">${n.sim}</span></span></div>`;
+    }
+    h += `</div>`;
+  }
+  h += `</div><p><button data-vote="none" class="${vote === "none" ? "on" : ""}">Aucun n'est bon</button> `
+     + (vote ? `<span class="voted">Choix enregistré : ${esc(vote)}</span>` : "") + `</p></div>`;
+  $("query").innerHTML = h;
+}
+
+$("query").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.a) return play(b.dataset.a, b);
+  if (b.dataset.vote) {
+    const q = data.queries[i];
+    fetch("/api/bench/vote", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query:q.asset, model:b.dataset.vote})})
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(() => { data.votes[q.asset] = b.dataset.vote; summary(); if (i < data.queries.length - 1) { i++; } show(); })
+      .catch(err => alert("Vote non enregistré (" + err + ")"));
+  }
+});
+$("prev").onclick = () => { if (i > 0) { i--; show(); } };
+$("next").onclick = () => { if (i < data.queries.length - 1) { i++; show(); } };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") $("next").click();
+  if (e.key === "ArrowLeft") $("prev").click();
+  if (e.key === " ") { e.preventDefault(); const b = document.querySelector(".query h3 .play"); if (b) play(data.queries[i].asset, b); }
+});
+
+fetch("/api/bench").then(r => r.json()).then(d => {
+  if (!d.available) { $("summary").innerHTML = "<p>Pas encore de résultat : le banc d'essai tourne la nuit sur la tour.</p>"; return; }
+  data = d; data.votes = data.votes || {};
+  $("meta").textContent = `résultat du ${d.created_at.replace("T", " à ")} · ${Math.round(d.total_seconds / 60)} min de calcul`;
+  const first = data.queries.findIndex(q => !data.votes[q.asset]);
+  i = first < 0 ? 0 : first;
+  summary(); show();
+});
+</script>
+</body>
+</html>

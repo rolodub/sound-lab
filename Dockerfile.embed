@@ -1,0 +1,21 @@
+# Sound Lab, phase 3: audio embedding benchmark on the GPU (RTX 3090). Same PyTorch as the studio
+# trainer (2.14.1, CUDA 13). The candidate models are downloaded HERE, at build time, at the commit
+# pinned in soundlab/embed.py, and their weights checked against the pinned sha256; the container
+# then runs with --network none and HF_HUB_OFFLINE=1. Started under a GPU lease (decision 0013).
+FROM python:3.12-slim
+ARG TORCH=2.14.1
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir "torch==$TORCH" --index-url https://download.pytorch.org/whl/cu130 \
+ && pip install --no-cache-dir transformers==5.23.0 huggingface-hub==2.4.0 safetensors==0.8.0 \
+      lancedb==0.41.0 pyarrow==26.0.1 numpy==2.5.5 scipy==1.18.1 \
+ && pip freeze > /installed.txt
+ENV HF_HOME=/hf HF_HUB_DISABLE_TELEMETRY=1
+COPY soundlab/fetch_models.py soundlab/data/embed_models.json /fetch/
+RUN python /fetch/fetch_models.py /fetch/embed_models.json && chmod -R a+rX /hf
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY soundlab ./soundlab
+RUN pip install --no-cache-dir --no-deps .
+USER 10001:10001
+ENV HOME=/tmp PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+ENTRYPOINT ["python", "-m", "soundlab"]

@@ -6,7 +6,8 @@ python -m soundlab registry-import --db FILE --catalog FILE [--verify FILE]   (d
 python -m soundlab rescan --db FILE --storage NAME --root DIR [--root DIR ...]
 python -m soundlab propose-ucs --db FILE [--report CSV]   (UCS proposals per folder, decision 0016 step 2)
 python -m soundlab review --db FILE --library DIR [--port 8795]   (review screen, FR/EN)
-python -m soundlab registry-status --db FILE"""
+python -m soundlab registry-status --db FILE
+python -m soundlab embed-bench --db FILE --library DIR --proxies DIR --lancedb DIR --out DIR   (phase 3 model benchmark, GPU)"""
 import argparse
 import logging
 import sys
@@ -63,6 +64,16 @@ def main(argv=None) -> int:
     wk.add_argument("--threads", type=int, default=2)
     js = sub.add_parser("jobs", help="counts of jobs by kind and state")
     js.add_argument("--db", required=True)
+    eb = sub.add_parser("embed-bench", help="audio embedding benchmark: sample, embed per model, LanceDB, neighbours (GPU)")
+    eb.add_argument("--db", required=True)
+    eb.add_argument("--library", required=True)
+    eb.add_argument("--proxies", required=True)
+    eb.add_argument("--lancedb", required=True, help="LanceDB folder (rebuildable)")
+    eb.add_argument("--out", required=True, help="folder of the reports (embed-latest.json is what /bench shows)")
+    eb.add_argument("--models", help="comma-separated keys of embed.MODELS (default: all)")
+    eb.add_argument("--corpus", type=int, default=4000)
+    eb.add_argument("--queries", type=int, default=200)
+    eb.add_argument("--device", default="cuda")
     st = sub.add_parser("registry-status", help="counts of assets, instances, events, labels")
     st.add_argument("--db", required=True)
     a = ap.parse_args(argv)
@@ -86,6 +97,10 @@ def main(argv=None) -> int:
     elif a.cmd == "worker":
         from . import jobs
         jobs.serve(a.db, a.library, a.proxies, threads=a.threads)
+    elif a.cmd == "embed-bench":
+        from . import embed
+        logging.info("report: %s", embed.run(a.db, a.library, a.proxies, a.lancedb, a.out,
+                                             a.models.split(",") if a.models else None, a.corpus, a.queries, a.device))
     elif a.cmd == "jobs":
         from . import jobs
         import json
