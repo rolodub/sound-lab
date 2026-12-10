@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound Lab</title>
+<style>
+:root { --bg:#f4f2ec; --panel:#fbfaf6; --ink:#1b1d22; --muted:#666b73; --line:#d9d4c7; --accent:#1f6f78; --ok:#2e7d32; --warn:#b26a00; --sel:#e6efe9; --bar:#e4dfd2; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171b; --panel:#1d2026; --ink:#e9e6df; --muted:#9aa0a8; --line:#323640; --accent:#58b0b9; --ok:#7ccf80; --warn:#f0b35a; --sel:#22302c; --bar:#2a2e36; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.4 -apple-system, "Segoe UI", Inter, sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; gap:16px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+header h1 { font-size:18px; margin:0; }
+nav { display:flex; gap:12px; }
+nav a { color:var(--accent); text-decoration:none; } nav a.here { color:var(--ink); font-weight:600; }
+header .count { color:var(--muted); }
+header .lang { margin-left:auto; display:flex; gap:4px; }
+button, select { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+button { cursor:pointer; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+button.on { outline:2px solid var(--accent); } button:disabled { opacity:.5; cursor:default; }
+main { display:grid; grid-template-columns: minmax(300px, 0.8fr) minmax(420px, 1.6fr); height: calc(100vh - 56px); }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; height:auto; } #sets { max-height:none; } }
+#sets { overflow:auto; border-right:1px solid var(--line); }
+.set { padding:12px 16px; border-bottom:1px solid var(--line); cursor:pointer; }
+.set.sel { background:var(--sel); }
+.set .name { font-weight:600; }
+.muted { color:var(--muted); font-size:13px; }
+.bar { height:6px; background:var(--bar); border-radius:3px; margin-top:6px; overflow:hidden; }
+.bar > i { display:block; height:100%; background:var(--ok); }
+#detail { overflow:auto; padding:16px; }
+#detail h2 { font-size:17px; margin:0 0 4px; }
+.crumbs { margin:6px 0 10px; word-break:break-all; }
+.crumbs a { color:var(--accent); cursor:pointer; }
+.box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin:12px 0; }
+.actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+td, th { text-align:left; padding:6px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; font-size:13px; }
+td.num { white-space:nowrap; text-align:right; }
+.child { color:var(--accent); cursor:pointer; font-weight:600; word-break:break-all; }
+.tag { display:inline-block; font-size:12px; border-radius:10px; padding:0 7px; border:1px solid var(--ok); color:var(--ok); }
+.other { color:var(--warn); }
+.sound { padding:8px 0; border-bottom:1px solid var(--line); }
+.sound .path { word-break:break-all; }
+.toast { position:fixed; bottom:16px; right:16px; background:var(--accent); color:#fff; padding:8px 14px; border-radius:8px; opacity:0; transition:opacity .2s; }
+.toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sound Lab</h1>
+  <nav><a class="here" href="/" data-t="navSets"></a><a href="/dossiers" data-t="navFolders"></a><a href="/bench" data-t="navBench"></a></nav>
+  <span class="count" id="count"></span>
+  <div class="lang"><button id="lang-fr">FR</button><button id="lang-en">EN</button></div>
+</header>
+<main>
+  <section id="sets"></section>
+  <section id="detail"><p class="muted" data-t="pick"></p></section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+const T = {
+  fr: { navSets:"Grands ensembles", navFolders:"Dossiers", navBench:"Banc d'écoute",
+        pick:"Choisis un ensemble à gauche. Écoute quelques sons au hasard, descends dans les dossiers, et réaffecte une branche entière si elle n'est pas au bon endroit.",
+        folders:"dossiers", audio:"fichiers audio", hours:"h", confirmed:"confirmé par toi", all:"Tout",
+        listen:"🎧 5 sons au hasard", again:"🎧 5 autres", preparing:"⏳ écoute en préparation (réessaie dans quelques minutes)",
+        branch:"Cette branche est", confirm:"Confirmer", move:"Réaffecter", withdraw:"Retirer ma décision",
+        sub:"Sous-dossiers", name:"Dossier", inOther:"dans d'autres ensembles", yours:"ta décision", inherited:"décidé plus haut",
+        openFolders:"voir dans Dossiers", saved:"Enregistré", here:"fichiers directement ici",
+        hint:"Une décision s'applique au dossier et à tout ce qu'il contient ; une décision plus bas la remplace.",
+        sets:{foley:"Bruitages", wild_tracks:"Sons seuls (tournage)", production_rushes:"Sons directs (rushes)",
+              field_recording:"Prises de son extérieures", studio_recording:"Enregistrements studio",
+              commercial_library:"Sonothèques achetées", mix_stem:"Mixages et stems", synthesised:"Synthèse",
+              named_effects:"Effets nommés, origine à préciser", sessions:"Sessions (projets)",
+              ignored:"Ignorés (fondus Pro Tools…)", loose:"Vrac (sans indice)"} },
+  en: { navSets:"Big sets", navFolders:"Folders", navBench:"Listening bench",
+        pick:"Pick a set on the left. Listen to a few random sounds, go down the folders, and move a whole branch if it is in the wrong place.",
+        folders:"folders", audio:"audio files", hours:"h", confirmed:"confirmed by you", all:"All",
+        listen:"🎧 5 random sounds", again:"🎧 5 more", preparing:"⏳ preparing playback (try again in a few minutes)",
+        branch:"This branch is", confirm:"Confirm", move:"Move", withdraw:"Withdraw my decision",
+        sub:"Subfolders", name:"Folder", inOther:"in other sets", yours:"your decision", inherited:"decided above",
+        openFolders:"see in Folders", saved:"Saved", here:"files directly here",
+        hint:"A decision applies to the folder and everything in it; a decision further down overrides it.",
+        sets:{foley:"Foley", wild_tracks:"Wild tracks", production_rushes:"Production rushes",
+              field_recording:"Field recordings", studio_recording:"Studio recordings",
+              commercial_library:"Commercial libraries", mix_stem:"Mixes and stems", synthesised:"Synthesised",
+              named_effects:"Named effects, origin to check", sessions:"Sessions (projects)",
+              ignored:"Ignored (Pro Tools fades…)", loose:"Loose (no clue)"} },
+};
+let lang = (() => { try { return localStorage.getItem("lang") || "fr"; } catch (e) { return "fr"; } })();
+let overview = null, cur = null, tree = null, sounds = [];
+const $ = id => document.getElementById(id);
+const t = k => T[lang][k];
+const setName = s => t("sets")[s] || s;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = n => Number(n).toLocaleString(lang);
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+function toast(m) { const e = $("toast"); e.textContent = m; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 1400); }
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  $("lang-fr").classList.toggle("on", lang === "fr"); $("lang-en").classList.toggle("on", lang === "en");
+  renderSets(); if (tree) renderDetail();
+}
+function setLang(l) { lang = l; try { localStorage.setItem("lang", l); } catch (e) {} applyLang(); }
+
+async function loadSets() {
+  overview = await api("/api/sets");
+  $("count").textContent = `${fmt(overview.audio_total)} ${t("audio")} · ${fmt(overview.hours_total)} ${t("hours")}`;
+  renderSets();
+}
+function renderSets() {
+  if (!overview) return;
+  $("sets").innerHTML = overview.sets.map(s => `
+    <div class="set ${cur && cur.set === s.set ? "sel" : ""}" data-s="${s.set}">
+      <div class="name">${esc(setName(s.set))}</div>
+      <div class="muted">${fmt(s.audio)} ${t("audio")} · ${fmt(s.hours)} ${t("hours")} · ${fmt(s.folders)} ${t("folders")} · ${pct(s.confirmed, s.audio)} % ${t("confirmed")}</div>
+      <div class="bar"><i style="width:${pct(s.confirmed, s.audio)}%"></i></div>
+    </div>`).join("");
+  document.querySelectorAll(".set").forEach(e => e.onclick = () => open(e.dataset.s, ""));
+}
+
+async function open(set, prefix) {
+  cur = {set, prefix}; sounds = [];
+  tree = await api("/api/sets/tree?" + new URLSearchParams({set, prefix}));
+  renderSets(); renderDetail();
+  if (window.innerWidth < 900) $("detail").scrollIntoView({behavior:"smooth"});
+}
+async function sample() {
+  const d = await api("/api/sets/sample?" + new URLSearchParams({set:cur.set, prefix:cur.prefix, n:5}));
+  sounds = d.sounds; renderDetail();
+  const first = document.querySelector("audio"); if (first) first.play().catch(() => {});
+}
+async function decide(target, value) {
+  await api("/api/label", {target_kind:"folder", target, field:"big_set", value, status:"accepted"});
+  toast(t("saved"));
+  await loadSets(); await open(cur.set, cur.prefix);
+}
+const options = sel => Object.keys(t("sets")).map(k => `<option value="${k}" ${k === sel ? "selected" : ""}>${esc(setName(k))}</option>`).join("");
+
+function renderDetail() {
+  const parts = cur.prefix ? cur.prefix.split("/") : [];
+  const crumbs = [`<a data-p="">${esc(setName(cur.set))}</a>`].concat(parts.map((p, i) =>
+    `<a data-p="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`)).join(" › ");
+  const own = tree.own, mine = tree.decision, inh = !mine && tree.decided_by;
+  const branch = cur.prefix ? `
+    <div class="box">
+      <div class="actions">
+        <span>${t("branch")} <b>${esc(setName(cur.set))}</b>
+          ${mine ? `<span class="tag">${t("yours")}</span>` : inh ? `<span class="tag">${t("inherited")}</span>` : ""}</span>
+        ${mine ? "" : `<button class="primary" data-act="confirm">${t("confirm")}</button>`}
+        <select id="move-to">${options(cur.set)}</select><button data-act="move">${t("move")}</button>
+        ${mine ? `<button data-act="withdraw">${t("withdraw")}</button>` : ""}
+        <a href="/dossiers?q=${encodeURIComponent(cur.prefix)}">${t("openFolders")}</a>
+      </div>
+      <div class="muted" style="margin-top:6px">${t("hint")}${own ? ` · ${fmt(own.audio)} ${t("here")}` : ""}</div>
+    </div>` : "";
+  const list = sounds.length ? `<div class="box">${sounds.map(s => `
+      <div class="sound"><div class="path"><b>${esc(s.name)}</b>${s.seconds != null ? ` · ${s.seconds} s` : ""}</div>
+        <div class="muted path">${esc(s.folder)}</div>
+        ${s.description ? `<div class="muted">${esc(s.description)}</div>` : ""}
+        ${s.playable ? `<audio controls preload="none" src="/api/audio/${s.asset}" style="width:100%;margin-top:4px"></audio>` : `<div class="muted">${t("preparing")}</div>`}
+      </div>`).join("")}</div>` : "";
+  $("detail").innerHTML = `
+    <h2>${esc(setName(cur.set))}</h2>
+    <div class="crumbs">${crumbs}</div>
+    <div class="actions"><button class="primary" id="listen">${sounds.length ? t("again") : t("listen")}</button></div>
+    ${list}${branch}
+    <h3>${t("sub")}</h3>
+    <table><tr><th>${t("name")}</th><th class="num">${t("audio")}</th><th class="num">${t("hours")}</th><th></th></tr>
+    ${tree.rows.map((r, i) => `<tr>
+      <td><span class="child" data-p="${esc(r.target)}">${esc(r.name)}${r.has_sub ? " ›" : ""}</span>
+        ${r.decision ? ` <span class="tag">${t("yours")}</span>` : ""}
+        <div class="muted">${fmt(r.folders)} ${t("folders")} · ${pct(r.confirmed, r.audio)} % ${t("confirmed")}${r.other ? ` · <span class="other">${fmt(r.other)} ${t("inOther")}</span>` : ""}</div></td>
+      <td class="num">${fmt(r.audio)}</td><td class="num">${fmt(r.hours)}</td>
+      <td><div class="actions">${r.decision === cur.set ? "" : `<button data-row="${i}" data-act="confirm">${t("confirm")}</button>`}
+        <select data-row="${i}">${options(cur.set)}</select><button data-row="${i}" data-act="move">${t("move")}</button></div></td>
+    </tr>`).join("")}</table>`;
+  document.querySelectorAll("[data-p]").forEach(e => e.onclick = () => open(cur.set, e.dataset.p));
+  $("listen").onclick = sample;
+  document.querySelectorAll("button[data-act]").forEach(b => b.onclick = () => {
+    const row = b.dataset.row != null ? tree.rows[+b.dataset.row] : null;
+    const target = row ? row.target : cur.prefix;
+    if (b.dataset.act === "confirm") return decide(target, cur.set);
+    if (b.dataset.act === "withdraw") return decide(target, null);
+    const to = row ? document.querySelector(`select[data-row="${b.dataset.row}"]`).value : $("move-to").value;
+    if (to !== cur.set || (row ? row.decision !== to : mine !== to)) decide(target, to);
+  });
+  // One sound at a time: starting one pauses the others.
+  document.querySelectorAll("audio").forEach(a => a.onplay = () => document.querySelectorAll("audio").forEach(o => { if (o !== a) o.pause(); }));
+}
+
+$("lang-fr").onclick = () => setLang("fr"); $("lang-en").onclick = () => setLang("en");
+applyLang(); loadSets();
+</script>
+</body>
+</html>

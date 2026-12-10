@@ -49,6 +49,7 @@ th { color:var(--muted); font-weight:600; }
 <body>
 <header>
   <h1 data-t="title"></h1>
+  <nav style="display:flex;gap:12px"><a href="/" style="color:var(--accent)" data-t="navSets"></a><a href="/bench" style="color:var(--accent)" data-t="navBench"></a></nav>
   <span class="count" id="count"></span>
   <div class="lang"><button id="lang-fr">FR</button><button id="lang-en">EN</button></div>
 </header>
@@ -66,7 +67,7 @@ th { color:var(--muted); font-weight:600; }
 <div class="toast" id="toast"></div>
 <script>
 const T = {
-  fr: { title:"Sound Lab · revue des dossiers", pick:"Choisis un dossier à gauche.", folders:"dossiers", files:"fichiers", audio:"audio",
+  fr: { navSets:"Grands ensembles", navBench:"Banc d'écoute", title:"Sound Lab · revue des dossiers", pick:"Choisis un dossier à gauche.", folders:"dossiers", files:"fichiers", audio:"audio",
         min:"min", proposal:"Proposition", none:"aucune proposition", accept:"Valider", acceptKey:"Entrée", change:"Changer de catégorie",
         noCat:"Aucune catégorie ne convient", search:"Chercher dans UCS (français ou anglais)…", kind:"Type de son", role:"Rôle du dossier",
         save:"Enregistrer", saved:"Enregistré", decided:"validé", byYou:"ta décision", machine:"proposition de la machine",
@@ -77,7 +78,7 @@ const T = {
         roles:{thematic:"Thématique", mixed:"Mélangé", production_rushes:"Rushes de tournage", sessions:"Sessions", no_audio:"Sans audio", unknown:"Sans indice", ignored:"Ignoré (fondus Pro Tools…)", all:"Tous les rôles"},
         kinds:{"":"—", foley:"Bruitage", field_recording:"Prise de son extérieure", production_sound:"Son direct (tournage)",
                studio_recording:"Enregistrement studio", commercial_library:"Sonothèque commerciale", synthesised:"Synthèse", mix_stem:"Mixage / stem"} },
-  en: { title:"Sound Lab · folder review", pick:"Pick a folder on the left.", folders:"folders", files:"files", audio:"audio",
+  en: { navSets:"Big sets", navBench:"Listening bench", title:"Sound Lab · folder review", pick:"Pick a folder on the left.", folders:"folders", files:"files", audio:"audio",
         min:"min", proposal:"Proposal", none:"no proposal", accept:"Accept", acceptKey:"Enter", change:"Change the category",
         noCat:"No category fits", search:"Search UCS (English or French)…", kind:"Kind of sound", role:"Folder role",
         save:"Save", saved:"Saved", decided:"done", byYou:"your decision", machine:"machine proposal",
@@ -229,7 +230,11 @@ document.addEventListener("keydown", e => {
 ["f-role","f-status","f-share","f-sort"].forEach(id => $(id).onchange = () => load());
 let qTimer; $("f-q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(load, 250); };
 $("lang-fr").onclick = () => setLang("fr"); $("lang-en").onclick = () => setLang("en");
-applyLang(); load();
+applyLang();
+// Opened from the big sets page (/dossiers?q=<branch>): that branch, every role and status.
+{ const q = new URLSearchParams(location.search).get("q");
+  if (q) { $("f-q").value = q; $("f-role").value = "all"; $("f-status").value = "all"; $("f-sort").value = "path"; } }
+load();
 </script>
 </body>
 </html>

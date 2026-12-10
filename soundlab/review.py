@@ -1,12 +1,17 @@
 """Review screen (decision 0016, step 3): Roland accepts or corrects the machine's proposals,
 folder by folder, in French or English. Standard library only.
 
-- GET  /                       the page (one file, review_page.html), bilingual FR/EN
+- GET  /                       big sets of the library (sets_page.html): overview, branches, listening
+- GET  /dossiers               folder review (review_page.html), bilingual FR/EN
+- GET  /api/sets               per big set: folders, audio files, hours, share confirmed by Roland
+- GET  /api/sets/tree?set=&prefix=    the next level of folders of a set below a prefix
+- GET  /api/sets/sample?set=&prefix=&n=  a few random sounds of a set, from different folders
 - GET  /api/folders            folders with their proposals and Roland's decisions (filters, sort)
 - GET  /api/folder?target=     one folder: its files, durations, per-file proposals
 - GET  /api/ucs?q=             UCS search in English and French (names and synonyms)
 - GET  /api/audio/<asset id>   listen to a file (byte ranges), read from the library, read-only
-- POST /api/label              Roland's decision: {target_kind, target, field, value, status}
+- POST /api/label              Roland's decision: {target_kind, target, field, value, status};
+                               field big_set on a folder covers its whole branch (sets.py)
 
 Access: HTTP basic auth (user "roland", password from REVIEW_PASSWORD); the host firewall lets
 in the home network and the VPN only. Roland's decisions go through `registry.label` (source
@@ -19,6 +24,7 @@ import hmac
 import json
 import mimetypes
 import os
+import random
 import re
 import sqlite3
 import time
@@ -26,11 +32,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import jobs, proxies, registry, ucs
+from . import jobs, proxies, registry, sets, ucs
 
 PAGE = Path(__file__).with_name("review_page.html")
+SETS_PAGE = Path(__file__).with_name("sets_page.html")      # big sets, the app's front page
 BENCH_PAGE = Path(__file__).with_name("bench_page.html")   # phase 3: listening to the embedding benchmark
-FIELDS = {"ucs_catid", "kind_of_sound", "folder_role"}
+FIELDS = {"ucs_catid", "kind_of_sound", "folder_role", "big_set"}
 ROLES = ("thematic", "mixed", "production_rushes", "sessions", "no_audio", "unknown", "ignored")
 AUDIO_TYPES = {".m4a": "audio/mp4", ".wav": "audio/wav", ".bwf": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
                ".aifc": "audio/aiff", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg",
@@ -104,6 +111,76 @@ class Review:
             if targets is None or r["target"] in targets:
                 out.setdefault(r["target"], {})[r["field"]] = dict(r)
         return out
+
+    def assigned(self) -> dict:
+        """Every folder with audio and its big set (recomputed: Roland's decisions change it)."""
+        with self.db() as c:
+            return sets.assign(self.stats(), self.labels(c, "folder"))
+
+    def sets_overview(self) -> dict:
+        rows = sets.overview(self.assigned())
+        return {"sets": rows, "audio_total": sum(r["audio"] for r in rows),
+                "hours_total": round(sum(r["hours"] for r in rows), 1)}
+
+    def sets_tree(self, q: dict) -> dict:
+        set_, prefix = q.get("set", ""), q.get("prefix", "").strip("/")
+        if set_ not in sets.SETS:
+            raise ValueError("unknown set")
+        assigned = self.assigned()
+        with self.db() as c:
+            decided = sets.decisions(self.labels(c, "folder"))
+        here = assigned.get(prefix)
+        _, by = sets.resolve(prefix, {}, decided) if prefix else (None, None)
+        rows = sets.children(assigned, set_, prefix)
+        for r in rows:
+            r["decision"] = decided.get(r["target"])
+        return {"set": set_, "prefix": prefix, "decided_by": by, "decision": decided.get(prefix),
+                "own": here if here and here["set"] == set_ else None, "rows": rows}
+
+    def sets_sample(self, q: dict) -> dict:
+        """Up to n random sounds of a set below a prefix, one per folder as far as possible (folders
+        drawn in proportion to their audio files), playable ones first. A folder whose sound cannot
+        be played yet gets the same event as when Roland opens it (its proxies are made first)."""
+        set_, prefix = q.get("set", ""), q.get("prefix", "").strip("/")
+        n = max(1, min(int(q.get("n", 5)), 12))
+        if set_ not in sets.SETS:
+            raise ValueError("unknown set")
+        pool = sets.folders_in(self.assigned(), set_, prefix)
+        rng = random.Random()
+        picked: list[str] = []
+        while pool and len(picked) < n:
+            t = rng.choices([p[0] for p in pool], weights=[p[1] for p in pool])[0]
+            picked.append(t)
+            pool = [p for p in pool if p[0] != t]
+        out, waiting = [], set()
+        with self.db() as c:
+            for target in picked:
+                share, _, folder = target.partition("/")
+                rows = [dict(r) for r in c.execute(
+                    "SELECT a.id AS asset, a.ext, a.container, a.codec, a.channels, a.media, i.relpath, "
+                    "round(a.duration_s, 1) AS seconds, json_extract(a.embedded, '$.bext_description') AS description, "
+                    "(SELECT 1 FROM derivations d JOIN instances i2 ON i2.asset_id = d.child AND i2.storage = "
+                    "'tower-nvme' AND i2.present = 1 WHERE d.parent = a.id AND d.operation = 'proxy' LIMIT 1) AS proxy "
+                    "FROM instances i JOIN assets a ON a.id = i.asset_id WHERE i.storage = ? AND i.present = 1 "
+                    "AND i.share = ? AND i.folder = ? AND a.media = 'audio' ORDER BY random() LIMIT 5",
+                    (self.storage, share, folder))]
+                for r in rows:
+                    r["playable"] = proxies.needs_proxy(r) is None or bool(r["proxy"])
+                rows.sort(key=lambda r: not r["playable"])
+                if not rows:
+                    continue
+                r = rows[0]
+                if not r["playable"]:
+                    waiting.add(target)
+                out.append({"asset": r["asset"], "name": r["relpath"].rsplit("/", 1)[-1], "folder": target,
+                            "seconds": r["seconds"], "description": r["description"], "playable": r["playable"]})
+        if waiting:
+            w = jobs.connect(self.db_path)
+            for target in waiting:
+                registry.event(w, "review_folder_opened", time.time(), actor="roland", target=target)
+            w.commit()
+            w.close()
+        return {"set": set_, "prefix": prefix, "sounds": out}
 
     def ucs_entry(self, catid: str | None) -> dict | None:
         e = self.by_id.get(catid or "")
@@ -224,7 +301,13 @@ class Review:
             raise ValueError("unknown CatID")
         if field == "folder_role" and value not in ROLES:
             raise ValueError("unknown role")
-        if kind == "folder" and target not in self.stats():
+        if field == "big_set":
+            if kind != "folder" or (value is not None and value not in sets.SETS) or status != "accepted":
+                raise ValueError("unknown set")
+            # A branch: any folder, or any folder above one (a share, or a parent without files).
+            if not any(t == target or t.startswith(target + "/") for t in self.stats()):
+                raise ValueError("unknown folder")
+        elif kind == "folder" and target not in self.stats():
             raise ValueError("unknown folder")
         lid = registry.label(self.db_path, kind, target, field, value, "roland", 1.0, status)
         return {"ok": True, "label": lid}
@@ -271,8 +354,8 @@ def make_handler(rv: Review, password: str):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
-                if u.path == "/":
-                    return self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8",
+                if u.path in ("/", "/dossiers"):
+                    return self.send(200, (SETS_PAGE if u.path == "/" else PAGE).read_bytes(), "text/html; charset=utf-8",
                                      {"Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                       "script-src 'self' 'unsafe-inline'; media-src 'self'"})
                 if u.path == "/bench":
@@ -281,6 +364,12 @@ def make_handler(rv: Review, password: str):
                                       "script-src 'self' 'unsafe-inline'; media-src 'self'"})
                 if u.path == "/api/bench":
                     return self.send(200, json.dumps(rv.bench(), ensure_ascii=False).encode())
+                if u.path == "/api/sets":
+                    return self.send(200, json.dumps(rv.sets_overview(), ensure_ascii=False).encode())
+                if u.path == "/api/sets/tree":
+                    return self.send(200, json.dumps(rv.sets_tree(q), ensure_ascii=False).encode())
+                if u.path == "/api/sets/sample":
+                    return self.send(200, json.dumps(rv.sets_sample(q), ensure_ascii=False).encode())
                 if u.path == "/api/folders":
                     return self.send(200, json.dumps(rv.folders(q), ensure_ascii=False).encode())
                 if u.path == "/api/folder":
